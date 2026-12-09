@@ -27,7 +27,7 @@ Rank by `(req - p95) * pods` and work down the ranking. Stop when 15 workloads h
 
 For every candidate, find out which of these sets the number, because that is what a person has to change:
 
-- **A fixed value in a chart.** No VPA targets the workload, or the VPA's `controlledResources` leaves CPU out.
+- **A fixed value in a chart.** No VPA targets the workload, or the VPA's container policy for this container has `mode: Off` or `controlledResources` without CPU.
 - **A VPA floor.** A VerticalPodAutoscaler in `Initial`, `Auto`, `Recreate` or `InPlaceOrRecreate` mode controls CPU, and the request equals `minAllowed.cpu` or the recommender's own minimum (`uncappedTarget` equal to `target` while usage is far lower). The change is then the floor, not the request.
 - **A live VPA recommendation** above the floor: leave it alone.
 
@@ -62,16 +62,16 @@ A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `rep
 ## 6. What it is worth
 
 Add up the freed CPU. A node goes only when both CPU and memory let it go, so check both with the worker-node figures of step 1. Do this after step 7, which gives the memory raises:
-- CPU: `free_cpu_sum` plus the CPU your changes free is at least `alloc_cpu_min`, the smallest worker node.
+- CPU: `free_cpu_sum` plus the CPU your changes free, in cores (m divided by 1000), is at least `alloc_cpu_min`, the smallest worker node. The freed CPU includes pods on control-plane nodes, so this side errs towards a saving; the memory side decides.
 - Memory: `free_sum` minus the total of the memory raises of step 7 is at least `alloc_min`. The raises come first; never count on memory that a raise needs.
 
-Both are necessary, not sufficient: pools can differ in size, and free room is spread over nodes. The memory check is not possible, and the saving is zero today, when step 7 left a workload unevaluated because of its cap, when `above_request_count` is above the number evaluated, or when a call of step 2 failed.
+Both are necessary, not sufficient: pools can differ in size, and free room is spread over nodes. The memory check is only possible when every container on the OOM list and the above-request list ended in step 7 with a value or with the cache check's "no request" outcome. The saving is zero today when that does not hold: the cap left one out, `above_request_count` is above 20, the OOM call or the above-request list of step 2 failed, or a listed container got no value for another reason (owner query, peak query or limits call failed, owners not split, owner kind, no pod now, static pod). It is also zero when `no_memory_request_count` is above 0: memory used without a request is not in `free_sum`.
 
 Then state which case applies:
 - Karpenter may consolidate under-used nodes and both checks hold: give the monthly saving for one node, and say that it is an upper bound, because pods must also be allowed to move (PodDisruptionBudgets, taints, pods that cannot be evicted), and that it only comes after "Fix first". This states what the changes are worth; it is not a recommendation to remove a node.
 - Karpenter may consolidate but one check fails: the saving is zero today. Name the resource that holds the nodes (on a cluster full on memory and empty on CPU, freed CPU removes no node).
 - Otherwise: the saving from these changes is zero today. Name what holds the node count (from step 1) and what would have to change. Do not recommend that change yourself: it packs pods more densely and belongs to the cluster's owner, after "Fix first".
 
-If step 1 found that nodes are being added or replaced, or returned no `free_sum` row, claim no saving and say why.
+If step 1 found that nodes are being added or replaced, or returned no `free_sum`, `alloc_min`, `free_cpu_sum` or `alloc_cpu_min` row, claim no saving and say why.
 
 Price assumption until a real price source is wired in: 0.20 USD per hour per `xlarge` node, about 146 USD per month. Always label a saving as based on this assumption.
