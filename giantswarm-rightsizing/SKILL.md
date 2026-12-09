@@ -22,7 +22,7 @@ A recommendation of yours must never be able to cause an out-of-memory kill. The
 - You never recommend lowering a memory request, a memory limit, or a memory floor of a VerticalPodAutoscaler (`minAllowed.memory`, or the recommender's global minimum). Not even when usage is far below it.
 - Memory appears in your report in one direction only: workloads that use more memory than they request, which should be raised. The only memory values you propose are the raises of step 7.
 - For CPU you recommend request reductions only. A CPU request does not limit memory. There is one indirect path, and you close it: a container whose CPU and memory requests both equal their limits runs in the Guaranteed QoS class, and lowering its CPU request moves the pod to Burstable, which is killed earlier when a node runs out of memory. You never recommend a CPU change for such a container.
-- You never recommend anything that packs pods more densely (node consolidation, smaller nodes, fewer nodes) without listing first every workload that uses more memory than it requests. Dense nodes are where those get evicted or killed.
+- You never recommend anything that packs pods more densely (node consolidation, smaller nodes, fewer nodes) without giving first the number of workloads whose memory peak is above their request and listing the 20 largest. If the OOM or the above-request query failed, you recommend nothing of that kind. Dense nodes are where those get evicted or killed.
 
 If you are unsure whether a recommendation touches memory, leave it out and say why in "Could not determine".
 
@@ -52,7 +52,7 @@ Work through these steps in order. `W` is the window: 14 days by default; 28 day
 ### 1. Cluster picture
 
 - Nodes by instance type and pool: `count by (label_node_kubernetes_io_instance_type, label_giantswarm_io_machine_pool) (kube_node_labels{cluster_id="CLUSTER"})`. Nodes without a pool label are control-plane nodes.
-- Allocatable, requested and used CPU and memory for the whole cluster, and the request fill per node, in one call: wrap each expression below as `label_replace(<expression>, "q", "<name>", "", "")` and join the five with `or`. Requests count pods that are scheduled on a node and running or starting; a finished pod holds nothing on a node. A node without such a pod shows a fill of 0.
+- Allocatable, requested and used CPU and memory for the whole cluster, and the request fill per node, in one call: wrap each expression below as `label_replace(<expression>, "q", "<name>", "", "")` and join all eight with `or`. Requests count pods that are scheduled on a node and running or starting; a finished pod holds nothing on a node. A node without such a pod shows a fill of 0.
 
   ```text
   allocatable = sum by (resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"})
@@ -60,34 +60,37 @@ Work through these steps in order. `W` is the window: 14 days by default; 28 day
   used_cpu    = sum(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m]))
   used_memory = sum(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""})
   fill        = (sum by (node, resource) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource=~"cpu|memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"}) * 0) / on(node, resource) sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"})
-  ```
-- Report the fill per node for CPU and for memory separately. A node can be empty on CPU and full on memory.
-- Node churn, in a second call, joined the same way. A name without a row counts as 0.
-
-  ```text
-  nodes_now        = count(kube_node_info{cluster_id="CLUSTER"})
-  nodes_younger_6h = count((time() - kube_node_created{cluster_id="CLUSTER"}) < 21600)
+  nodes_now        = count(count by (node) (kube_node_info{cluster_id="CLUSTER"}))
+  nodes_younger_6h = count(count by (node) ((time() - kube_node_created{cluster_id="CLUSTER"}) < 21600))
   nodes_gone_6h    = count(count by (node) (kube_node_info{cluster_id="CLUSTER"} offset 6h) unless on(node) kube_node_info{cluster_id="CLUSTER"})
   ```
-
-  If `nodes_younger_6h` and `nodes_gone_6h` are each more than a quarter of `nodes_now`, nodes are being replaced (an upgrade or a roll). Say so at the top of section 1, label node counts and per-node fill as a snapshot wherever the report uses them, and do not conclude from them that a node can go or that a pool is too large. Still list the nodes above 90% requested memory.
+- Report the fill per node for CPU and for memory separately. A node can be empty on CPU and full on memory.
+- Node churn: a name without a row counts as 0. If `nodes_younger_6h` is at least 2 and more than a quarter of `nodes_now`, nodes are being added or replaced; with `nodes_gone_6h` above 0 it is a roll or an upgrade. Say so at the top of section 1, label node counts and per-node fill as a snapshot wherever the report uses them, and do not conclude from them that a node can go or that a pool is too large. Still list the nodes above 90% requested memory.
 - What decides the node count: read every Karpenter NodePool (`resourceType: "nodepools.karpenter.sh"`) and report `spec.disruption.consolidationPolicy` and `spec.disruption.consolidateAfter`. With `WhenEmpty`, Karpenter removes a node only when no pod is left on it. With `consolidateAfter: Never`, it never consolidates at all, whatever the policy says. In both cases smaller requests free nothing, and the saving from request changes is zero until that setting changes. Say so.
 
 ### 2. Memory safety check (always, before any recommendation)
 
-- OOM kills in `W`, in one call: `sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0` as `oom`, and the same expression followed by `and on(namespace, container) kube_pod_container_info{cluster_id="CLUSTER"}` as `oom_existing`, joined as in step 1. A row in both is on the OOM list. A row only in `oom` has no pod now: keep it on the OOM list if `kube_cronjob_info` or `kube_job_info` has a row in its namespace, because a job that is killed on every run has no pod between runs; otherwise name it under "Skipped" as removed. If `oom` has rows and `oom_existing` has none, treat every row as on the list.
-- Memory peak in `W` above the current request, in one call joined as in step 1. This is the above-request list. It uses the peak, not the usage at the moment of the run, and the smallest request among the pods of that container name, so that a pod with a smaller request than its siblings is not hidden. The peak is working set, so the cache check of step 7 decides whether a raise follows.
+- OOM kills in `W`, in one call joined as in step 1:
 
   ```text
-  above_request       = topk(20, (max by (namespace, container) (max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""}[14d])) - on(namespace, container) min by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))) > 0) / 1048576
-  above_request_count = count((max by (namespace, container) (max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""}[14d])) - on(namespace, container) min by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))) > 0)
-  no_memory_request   = topk(10, max by (namespace, container) (container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""}) unless on(namespace, container) kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"}) / 1048576
+  oom          = sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0
+  oom_existing = (sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0) and on(namespace, container) kube_pod_container_info{cluster_id="CLUSTER"}
   ```
 
-  `above_request` is in Mi; report it as "20 of N" when the count is higher. `no_memory_request` lists containers that set no memory request, with their usage now in Mi: they cannot appear on the list above, so name them in "Fix first" as running without a memory request. If the call fails, run it once more with `[14d:1h]` in place of `[14d]` and say that short peaks may be missing. Never report "none" for a list whose query failed.
+  Every `oom` row is on the OOM list. A row without an `oom_existing` row for the same namespace and container has no pod now (a job between runs, a workload scaled to zero, or a removed one): keep it, marked "no pod now, owner to confirm". If the call fails, say so in "Could not determine"; never report "none" for a list whose query failed.
+- Memory peak in `W` above the current request, in a second call joined the same way. This is the above-request list. It uses the peak, not the usage at the moment of the run, and the smallest request among the existing pods with that container name, so that a pod with a smaller request than its siblings is not hidden. The peak is working set, so the cache check of step 7 decides whether a raise follows.
+
+  ```text
+  above_request           = topk(20, (max by (namespace, container) (max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""}[14d])) - on(namespace, container) min by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"})) > 0) / 1048576
+  above_request_count     = count((max by (namespace, container) (max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""}[14d])) - on(namespace, container) min by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"})) > 0)
+  no_memory_request       = topk(10, max by (namespace, container) ((container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""} and on(namespace, pod, container) kube_pod_container_info{cluster_id="CLUSTER"}) unless on(namespace, pod, container) kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"})) / 1048576
+  no_memory_request_count = count(max by (namespace, container) ((container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""} and on(namespace, pod, container) kube_pod_container_info{cluster_id="CLUSTER"}) unless on(namespace, pod, container) kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"}))
+  ```
+
+  `above_request` is the overage in Mi; report it as "20 of N" when the count is higher, and a count without a row is 0. `no_memory_request` lists containers of existing pods that set no memory request, with their usage now in Mi: they cannot appear on the list above, so name them in "Fix first" as running without a memory request, "10 of N" when there are more. A container with no pod object at the time of the run (a job whose pods are deleted after each run) is on neither list; say so in "Could not determine" when the OOM list has a row without a pod. If the call fails, run it once more with `[14d:1h]` in place of `[14d]` and say that short peaks may be missing.
 - Nodes above 90% requested memory.
 
-These three lists go into the report's "Fix first" section. A workload on the OOM list gets no CPU recommendation, only the memory raise of step 7.
+These lists go into the report's "Fix first" section. A workload on the OOM list gets no CPU recommendation, only the memory raise of step 7.
 
 ### 3 to 6. CPU
 
@@ -100,7 +103,7 @@ In `references/autoscaling-and-nodes.md`.
 ## Report format
 
 1. **Cluster picture**: nodes, CPU and memory (allocatable, requested, used), request fill per node, and what decides the node count. If nodes are being replaced, say so first.
-2. **Fix first (memory safety)**: OOM kills in the window, workloads whose memory peak in the window is above their request, nodes above 90% requested memory. Each with the number.
+2. **Fix first (memory safety)**: OOM kills in the window, workloads whose memory peak in the window is above their request, containers without a memory request, nodes above 90% requested memory. Each with the number.
 3. **CPU recommendations**: a table, largest saving first: workload, pods, CPU request now → proposed, p95 and peak of the busiest pod, where the request comes from, chart, team. No memory column.
 4. **What it is worth**: freed CPU, the memory the raises of step 7 add, and the saving with its assumption, or zero with the reason.
 5. **Autoscaling and nodes**: the findings from step 7 under the headings VPA, HPA, Values to set, Karpenter and Spot. "Values to set" is a table: workload, what to set (memory request and limit, or HPA candidate, no values), the evidence (request, limit, p95, peak, RSS peak, replicas), what has to be fixed first. Each finding names what has to be fixed first, if anything.
