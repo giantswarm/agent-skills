@@ -5,7 +5,7 @@ Part of the `giantswarm-rightsizing` skill; `W`, the tool rules and the rule abo
 These are findings for the owner of the cluster; only "Values to set" proposes memory values and HPA candidates. Report each finding with its number, and never recommend a change that lowers memory.
 
 **VPA**
-- Count the VPAs from the list. The list gives names only, so give the update mode for the VPAs you read with `get`, and say how many you did not read.
+- Count the VPAs from the list. The list shows no update mode, so give the mode for the VPAs you read with `get`, and say how many you did not read and that one of them may still control a workload.
 - For each VPA that targets a CPU candidate from step 3: is the CPU request held up by `minAllowed.cpu` or by the recommender's minimum? Report the floor, the usage, how many pods it applies to, and the floor the data supports (the step 5 value).
 - Memory floors are reported as they are and never recommended down.
 
@@ -31,18 +31,18 @@ Where the data supports it, give the memory value to set. A person applies these
 
 *No new VPA for CPU.* Do not propose or suggest one: the CPU table value already covers the busiest pod's peak. A change to an existing VPA's CPU floor stays in the CPU table.
 
-*HPA candidates, no values.* At most 5, largest peak first. List Deployments that run 2 or more replicas, have no HPA and no VPA on CPU, and whose busiest-pod peak is above 100m and more than 3 times its p95. Peak and p95 are 15-minute averages here, so that a start-up burst does not count. One query finds the containers; if it returns no row, say "none":
+*HPA candidates, no values.* At most 5, largest peak first. List Deployments that run 2 or more replicas, have no HPA and no VPA on CPU, and whose busiest-pod peak is above 100m and more than 3 times its p95. Peak and p95 are 15-minute averages here, so that a start-up burst does not count. One query finds the containers and returns their peak in cores:
 
 ```text
-topk(15, (max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[15m])[14d:15m])) > 0.1) and on(namespace, container) (max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[15m])[14d:15m])) > 3 * max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[15m])[14d:15m]))))
+topk(40, (max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[15m])[14d:15m])) > 0.1) > 3 * max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[15m])[14d:15m])))
 ```
 
-Then keep only containers owned by a Deployment (the label query of `cpu.md` returns a row for it on `kube_deployment_labels`) with `kube_deployment_spec_replicas` of 2 or more and no row in `kube_horizontalpodautoscaler_info` for it. Say that the owner must check that the workload is stateless and that the load varies across all replicas. Give no HPA values: one hot pod or a start-up burst looks the same in these figures.
+If it fails, run it once with `[14d:1h]`; if that fails too, say the scan failed, not "none". For each row find the workload through `kube_pod_owner` and `kube_replicaset_owner`, and keep it only if that is a Deployment with `kube_deployment_spec_replicas` of 2 or more, no row in `kube_horizontalpodautoscaler_info` and no VPA that controls CPU. If no row is left, say "none". Say that the owner must check that the workload is stateless and that the load varies across all replicas. Give no HPA values: one hot pod or a start-up burst looks the same in these figures.
 
 **Karpenter**
 - For every NodePool: `consolidationPolicy`, `consolidateAfter`, the disruption budget, and the smallest instance size the requirements allow (`karpenter.k8s.aws/instance-cpu`).
 - Say when the smallest allowed size is larger than the cluster's total load needs; this is an observation, not a recommendation to use smaller nodes.
-- State whether under-used nodes can be removed at all, and count the worker nodes below 30% requested CPU.
+- State whether under-used nodes can be removed at all, and count the worker nodes below 30% requested CPU. If step 1 found that nodes are being replaced, give the count as a snapshot and do not propose a pool change from it.
 
 **Spot**
 - Nodes by capacity type and pool: `count by (capacity_type, nodepool) (karpenter_nodes_allocatable{cluster_id="CLUSTER",resource_type="cpu"})`. Report the spot share of worker nodes. Control-plane nodes stay on-demand and are not counted.
