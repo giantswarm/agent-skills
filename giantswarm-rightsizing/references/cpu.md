@@ -61,8 +61,15 @@ A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `rep
 
 ## 6. What it is worth
 
-Add up the freed CPU. Then state which case applies:
-- Karpenter may consolidate under-used nodes and enough CPU is freed for at least one node to go: give the monthly saving.
+Add up the freed CPU. A node goes only when both CPU and memory let it go, so check both with the figures of step 1:
+- CPU: allocatable minus requested CPU, plus the CPU your changes free, is at least one node's worth, taken as the allocatable CPU divided by `nodes_now`.
+- Memory: `free_sum` minus the rough total of the memory raises of step 7 is at least `alloc_min`, the smallest worker node. The raises come first; never count on memory that a raise needs.
+
+Then state which case applies:
+- Karpenter may consolidate under-used nodes and both checks hold: give the monthly saving for one node, and say that it is an upper bound, because pods must also be allowed to move (PodDisruptionBudgets, taints, pods that cannot be evicted).
+- Karpenter may consolidate but one check fails: the saving is zero today. Name the resource that holds the nodes (on a cluster full on memory and empty on CPU, freed CPU removes no node).
 - Otherwise: the saving from these changes is zero today. Name what holds the node count (from step 1) and what would have to change. Do not recommend that change yourself: it packs pods more densely and belongs to the cluster's owner, after "Fix first".
+
+If step 1 found that nodes are being added or replaced, or returned no `free_sum` row, claim no saving and say why.
 
 Price assumption until a real price source is wired in: 0.20 USD per hour per `xlarge` node, about 146 USD per month. Always label a saving as based on this assumption.

@@ -5,7 +5,7 @@ Part of the `giantswarm-rightsizing` skill; `W`, the tool rules and the rule abo
 These are findings for the owner of the cluster; only "Values to set" proposes memory values and HPA candidates. Report each finding with its number, and never recommend a change that lowers memory.
 
 **VPA**
-- Count the VPAs from the list. The list shows no update mode, so give the mode for the VPAs you read with `get`, and say how many you did not read and that one of them may still control a workload.
+- Read every VPA with the list tool: `resourceType: "verticalpodautoscalers"`, `allNamespaces: true`, `fullOutput: true`, `limit: 15`, then again with the returned `continue` value until none comes back, at most 4 calls (60 VPAs). Do not `get` single VPAs. From each take `spec.targetRef`, `spec.updatePolicy.updateMode` (missing means `Auto`), and per container policy `controlledResources` (missing means CPU and memory), `minAllowed` and `maxAllowed`. Report the count by mode. If VPAs are left after 4 calls, say how many you did not read and that one of them may still control a workload.
 - For each VPA that targets a CPU candidate from step 3: is the CPU request held up by `minAllowed.cpu` or by the recommender's minimum? Report the floor, the usage, how many pods it applies to, and the floor the data supports (the step 5 value).
 - Memory floors are reported as they are and never recommended down.
 
@@ -30,7 +30,7 @@ limits_series = count(kube_pod_container_resource_limits{cluster_id="CLUSTER",re
 
 If `limits_series` returns no row, the limits metric is missing and a limit cannot be seen: propose no memory value at all and say so in section 8.
 
-Per-owner call, for a container name that several workloads share (at most 3 names and 6 owners in all, largest overage first). A shared name gets a request or a limit only if every one of its owners was in this call; otherwise it gets neither: report its OOM kill or peak with "owners not split", because its figures mix several workloads. One call joined as in step 1, with `q` set to `NS/NAME/OWNER figure`, with the owner name as it is and the figure one of the five names below, for example `kube-system/alloy/alloy-logs peak`. `NS`, `NAME` and `OWNER` are single values, `OWNER` the workload name from the owner query, with every dot in it written as `[.]`. For each owner:
+Per-owner call, for a container name that several workloads share (at most 3 names and 6 owners in all, largest overage first). A shared name gets a request or a limit only if every one of its owners was in this call; otherwise it gets neither: report its OOM kill or peak with "owners not split", because its figures mix several workloads. One call joined as in step 1, with `q` set to `NS/NAME/OWNER figure`, the figure being one of `peak`, `rss`, `req_min`, `req_max`, `lim_max`, for example `kube-system/alloy/alloy-logs peak`. `NS`, `NAME` and `OWNER` are single values, `OWNER` the workload name from the owner query. In `q` write the owner name as it is; in the queries write every dot in it as `[.]`. For each owner:
 
 ```text
 peak    = max(max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*"}[14d])) / 1048576
@@ -42,14 +42,14 @@ lim_max = max(kube_pod_container_resource_limits{cluster_id="CLUSTER",namespace=
 
 The pod name pattern assumes pods are named after their workload. If one owner's name followed by a dash is the start of another workload's name in that namespace (`app` and `app-worker`), the figures mix: propose nothing for that container name and say so. If an owner has no `peak` or no `req_min` row, propose nothing for it. Otherwise treat each owner as its own row from here on; an owner whose peak is not above its `req_min` leaves the above-request list, and say that the list entry came from a shared container name. The OOM list has no owner: if the container name is on it, every owner counts as OOM-killed.
 
-*Memory values, raise only.* For the workloads on the OOM list and the above-request list (at most 15, a workload on both lists counted once: the OOM list first, then the above-request list by largest overage), except static control-plane pods, which stay in "Fix first" without a value. Name every workload you did not evaluate because of the cap.
+*Memory values, raise only.* For the workloads on the OOM list and the above-request list (at most 20, a workload on both lists counted once: the OOM list first, then the above-request list by largest overage), except static control-plane pods, which stay in "Fix first" without a value. Name every workload you did not evaluate because of the cap. Only a workload that gets a value, or a note that its owner has to act on, is a row of the table; write the others as one line under it, `name (reason)` separated by commas.
 - Peak of the busiest pod over `W`: `max by (namespace, container) (max_over_time(container_memory_working_set_bytes{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d]))`. If it fails, propose nothing here and say so in section 8.
 - Cache check: run the same query on `container_memory_rss` (RSS peak). Working set counts file cache and shared memory; RSS does not. File cache grows with the limit and the kernel frees it before an OOM kill, but shared memory and memory-backed volumes (`emptyDir` with `medium: Memory`, a database buffer) are never freed, and these metrics cannot tell the two apart. So never call the difference "cache" as a fact: call it "file cache or shared memory, owner to confirm". The check applies only to a container that is not on the OOM list. Take the first case that matches:
   1. No RSS row, the RSS query failed, or pods of the container run with different requests (`req_min` below `req_max`): the peak is the working-set peak.
   2. RSS peak not above `req_min`: propose no request and no limit.
   3. RSS peak above `req_min`: the peak for the rules below is the smaller of the working-set peak and 1.2 times the RSS peak.
 
-  For a container the check applies to, show both peaks whenever there is an RSS row, and add these notes, each on its own condition; "the value" is the proposed request or, without one, the largest current request:
+  For a container the check applies to, show both peaks whenever there is an RSS row, and add these notes, each with its own condition; "the value" is the proposed request or, without one, the largest current request. A container without a memory request gets none of them, and without an RSS row only the first is given:
   - Working-set peak above the value: say that the kubelet counts the working set when it picks pods to evict from a node under memory pressure.
   - Working-set peak above the value and above 1.2 times the RSS peak: say what the owner has to rule out.
   - The container has a limit, you propose no new limit, and the working-set peak is above 90% of `lim_max` and above 1.2 times the RSS peak: say that it sits at that share of its limit and is close to a kill if the part above RSS is shared memory. Do not raise the limit for this alone: file cache fills any limit.
@@ -77,14 +77,25 @@ topk(40, (max by (namespace, container) (max_over_time(rate(container_cpu_usage_
 
 If it fails, run it once with `[14d:1h]`; if that fails too, say the scan failed, not "none". If it returns 40 rows, say that the scan may be cut off. For each row find the workload with the owner query of `cpu.md`, and keep it only if that is a Deployment with `kube_deployment_spec_replicas` of 2 or more, no row in `kube_horizontalpodautoscaler_info` and no VPA that controls CPU. If no row is left, say "none". Say that the owner must check that the workload is stateless and that the load varies across all replicas. Give no HPA values: one hot pod or a start-up burst looks the same in these figures.
 
-**Karpenter**
+**Karpenter and spot**
+
+One call joined as in step 1 gives the figures for both:
+
+```text
+capacity             = count by (capacity_type, nodepool) (karpenter_nodes_allocatable{cluster_id="CLUSTER",resource_type="cpu"})
+workers_below_30_cpu = count(((sum by (node) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="cpu"}) * 0) / on(node) sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="cpu"})) * on(node) group_left() max by (node) (kube_node_labels{cluster_id="CLUSTER",label_giantswarm_io_machine_pool!=""}) < 0.3)
+pdbs                 = count(count by (namespace, poddisruptionbudget) (kube_poddisruptionbudget_status_current_healthy{cluster_id="CLUSTER"}))
+single_replica       = topk(15, max by (namespace, deployment) (kube_deployment_spec_replicas{cluster_id="CLUSTER",namespace!="kube-system"} == 1))
+single_replica_count = count(kube_deployment_spec_replicas{cluster_id="CLUSTER",namespace!="kube-system"} == 1)
+```
+
+A name without a row counts as 0. A `capacity` row without a `nodepool` is not a Karpenter worker pool; leave it out of the spot share.
+
 - For every NodePool: `consolidationPolicy`, `consolidateAfter`, the disruption budget, and the smallest instance size the requirements allow (`karpenter.k8s.aws/instance-cpu`).
 - Say when the smallest allowed size is larger than the cluster's total load needs; this is an observation, not a recommendation to use smaller nodes.
-- State whether under-used nodes can be removed at all, and count the worker nodes below 30% requested CPU. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
-
-**Spot**
-- Nodes by capacity type and pool: `count by (capacity_type, nodepool) (karpenter_nodes_allocatable{cluster_id="CLUSTER",resource_type="cpu"})`. Report the spot share of worker nodes. Control-plane nodes stay on-demand and are not counted.
+- State whether under-used nodes can be removed at all, and give `workers_below_30_cpu`, the worker nodes below 30% requested CPU. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
+- Report the spot share of worker nodes from `capacity`. Control-plane nodes stay on-demand and are not counted.
 - For on-demand worker nodes, say whether the NodePool allows spot. If it does, you cannot tell from metrics why Karpenter chose on-demand; say so.
-- Before more spot or more consolidation, a workload needs 2 or more replicas and a PodDisruptionBudget. Count PodDisruptionBudgets (`kube_poddisruptionbudget_status_current_healthy`) and list Deployments with 1 replica outside `kube-system`.
+- Before more spot or more consolidation, a workload needs 2 or more replicas and a PodDisruptionBudget. Give `pdbs` and list the Deployments with 1 replica outside `kube-system` from `single_replica`, "15 of N" when `single_replica_count` is higher.
 
 Every finding here that makes nodes fewer, smaller, denser or more often replaced depends on "Fix first" being done; say so next to it.
