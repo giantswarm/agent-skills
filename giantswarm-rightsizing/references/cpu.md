@@ -45,7 +45,11 @@ A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `rep
 ## 5. Rules for a CPU recommendation
 
 - Reductions only. If the rules below give a value that is not lower than the current request, there is no recommendation.
-- Skip a container whose CPU request equals its CPU limit and whose memory request equals its memory limit (Guaranteed QoS, see the rule above all others). Read both from `kube_pod_container_resource_requests` and `kube_pod_container_resource_limits`. Check this per pod; skip the workload if any pod matches.
+- Skip a container whose CPU request equals its CPU limit and whose memory request equals its memory limit (Guaranteed QoS, see the rule above all others). Check this per pod with the query below, restricted to the candidates' namespaces; every row it returns is a container to skip, and the workload is skipped if any pod matches. If the query fails, make no CPU recommendation at all and say so in section 8.
+
+  ```text
+  max by (namespace, container) ((kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",namespace=~"ns1|ns2"} == on(namespace,pod,container) kube_pod_container_resource_limits{cluster_id="CLUSTER",resource="cpu"}) and on(namespace,pod,container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory"} == on(namespace,pod,container) kube_pod_container_resource_limits{cluster_id="CLUSTER",resource="memory"}))
+  ```
 - New CPU request = the larger of (p95 × 1.3) and (peak × 1.0), at least 10m, rounded up to the next 5m.
 - If a HorizontalPodAutoscaler scales the workload on CPU utilisation, read its target (T percent) before proposing anything, because utilisation is measured against the request and a smaller request makes it scale out sooner. The new request must then also be at least peak ÷ (T ÷ 100) × 2, so that the busiest pod's peak in `W` stays at or below half the HPA target. Name the HPA, its target and maximum, and the peak as a percentage of the new request. If you cannot read the target, skip the workload.
 - Leave CPU limits alone. Where a VPA uses `controlledValues: RequestsAndLimits`, say that the CPU limit will shrink in proportion to the request, and skip the workload if it is throttled above the threshold below.
