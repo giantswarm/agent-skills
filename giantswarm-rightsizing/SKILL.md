@@ -70,15 +70,15 @@ Work through these steps in order. `W` is the window: 14 days by default; 28 day
 
 ### 2. Memory safety check (always, before any recommendation)
 
-- OOM kills in `W`, in one call joined as in step 1:
+- OOM kills in `W`, in one call that holds all three expressions below, joined as in step 1:
 
   ```text
   oom          = sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0
-  oom_existing = (sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0) and on(namespace, container) kube_pod_container_info{cluster_id="CLUSTER"}
+  oom_existing = ((sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0) or (sum by (namespace, container) (increase(container_oom_events_total{cluster_id="CLUSTER",container!=""}[14d])) > 0)) and on(namespace, container) kube_pod_container_info{cluster_id="CLUSTER"}
   oom_events   = sum by (namespace, container) (increase(container_oom_events_total{cluster_id="CLUSTER",container!=""}[14d])) > 0
   ```
 
-  Every `oom` and every `oom_events` row is on the OOM list. `oom` reads the last termination reason, which a later termination of another kind overwrites, and `oom_events` counts kills inside a container that kept running; neither is complete, so "no OOM kill" in the report means "none recorded". A row without an `oom_existing` row for the same namespace and container has no pod now (a job between runs, a workload scaled to zero, or a removed one): keep it, marked "no pod now, owner to confirm". If the call fails, say so in "Could not determine"; never report "none" for a list whose query failed.
+  Every `oom` and every `oom_events` row is on the OOM list. `oom` reads the last termination reason, which a later termination of another kind overwrites, and `oom_events` counts kills inside a container that kept running; neither is complete, so an empty list is reported as "none recorded", never as "no OOM kill". The value of `oom_events` is extrapolated: report "at least one", not the figure. A row without an `oom_existing` row for the same namespace and container has no pod now (a job between runs, a workload scaled to zero, or a removed one): keep it, marked "no pod now, owner to confirm". If the call fails, say so in "Could not determine"; never report "none" for a list whose query failed.
 - Memory peak in `W` above the current request, in a second call that holds all four expressions below, joined the same way. This is the above-request list. It uses the peak, not the usage at the moment of the run, and the smallest request among the existing pods with that container name, so that a pod with a smaller request than its siblings is not hidden. The peak is working set, so the cache check of step 7 decides whether a raise follows.
 
   ```text
@@ -104,7 +104,7 @@ In `references/autoscaling-and-nodes.md`.
 ## Report format
 
 1. **Cluster picture**: nodes, CPU and memory (allocatable, requested, used), request fill per node, and what decides the node count. If nodes are being added or replaced, say so first.
-2. **Fix first (memory safety)**: OOM kills in the window, workloads whose memory peak in the window is above their request, containers without a memory request, nodes above 90% requested memory. Each with the number.
+2. **Fix first (memory safety)**: OOM kills recorded in the window, with the source (`oom`, `oom_events` or both), workloads whose memory peak in the window is above their request, containers without a memory request, nodes above 90% requested memory. Each with the number.
 3. **CPU recommendations**: a table, largest saving first: workload, pods, CPU request now → proposed, p95 and peak of the busiest pod, where the request comes from, chart, team. No memory column.
 4. **What it is worth**: freed CPU, the memory the raises of step 7 add, and the saving with its assumption, or zero with the reason.
 5. **Autoscaling and nodes**: the findings from step 7 under the headings VPA, HPA, Values to set, Karpenter and Spot. "Values to set" is a table: workload, what to set (memory request and limit, or HPA candidate, no values), the evidence (request, limit, p95, peak, RSS peak, replicas), what has to be fixed first. Each finding names what has to be fixed first, if anything.
