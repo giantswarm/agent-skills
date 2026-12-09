@@ -31,7 +31,7 @@ For every candidate, find out which of these sets the number, because that is wh
 - **A VPA floor.** A VerticalPodAutoscaler in `Initial`, `Auto`, `Recreate` or `InPlaceOrRecreate` mode controls CPU, and the request equals `minAllowed.cpu` or the recommender's own minimum (`uncappedTarget` equal to `target` while usage is far lower). The change is then the floor, not the request.
 - **A live VPA recommendation** above the floor: leave it alone.
 
-List all VPAs once (`resourceType: "verticalpodautoscalers"`, all namespaces, all pages) and `get` only those that target a candidate. Report the chart and HelmRelease from the labels `helm.sh/chart` and `helm.toolkit.fluxcd.io/name`, and the team from `application.giantswarm.io/team` (say so when it is empty).
+List all VPAs once (`resourceType: "verticalpodautoscalers"`, all namespaces, all pages) and `get` only those that target a candidate. Read the HelmRelease, the app version and the team from the labels of the owning Deployment, DaemonSet or StatefulSet, in one call, restricted to the candidates' namespaces: `max by (namespace, deployment, label_application_giantswarm_io_team, label_helm_toolkit_fluxcd_io_name, label_app_kubernetes_io_version) (kube_deployment_labels{cluster_id="CLUSTER",namespace=~"ns1|ns2"})`, and the same on `kube_daemonset_labels` (`daemonset`) and `kube_statefulset_labels` (`statefulset`). Report the HelmRelease (`helm.toolkit.fluxcd.io/name`), the team (`application.giantswarm.io/team`) and the chart from `helm.sh/chart` where that label is exported; where a label is missing on the workload, say which, not "not determined".
 
 ## 5. Rules for a CPU recommendation
 
