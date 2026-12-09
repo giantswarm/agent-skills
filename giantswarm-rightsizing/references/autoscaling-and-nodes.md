@@ -5,7 +5,7 @@ Part of the `giantswarm-rightsizing` skill; `W`, the tool rules and the rule abo
 These are findings for the owner of the cluster; only "Values to set" proposes memory values and HPA candidates. Report each finding with its number, and never recommend a change that lowers memory.
 
 **VPA**
-- The VPAs are read once, in step 4, with the list tool: `resourceType: "verticalpodautoscalers"`, `allNamespaces: true`, `fullOutput: true`, `limit: 15`, then again with the returned `continue` value until none comes back, at most 4 calls (60 VPAs). Do not `get` single VPAs. From each take `spec.targetRef`, `spec.updatePolicy.updateMode` (missing means `Auto`), per entry of `spec.resourcePolicy.containerPolicies` the `containerName` (`*` is every container), `mode` (`Off` takes that container out of the VPA), `controlledResources` (missing means CPU and memory), `controlledValues`, `minAllowed` and `maxAllowed`, and from `status.recommendation.containerRecommendations` the `target` and `uncappedTarget`. Report the count by mode. If a `continue` value is left after 4 calls, say that more VPAs exist that you did not read (with the number if the response gives it), that one of them may control a workload, and that "no VPA" in the CPU table and in the HPA candidates is unconfirmed.
+- The VPAs are read once, in step 4, with the list tool: `resourceType: "verticalpodautoscalers"`, `allNamespaces: true`, `fullOutput: true`, `limit: 15`, then again with the returned `continue` value until none comes back, at most 4 calls (60 VPAs). Do not `get` single VPAs, and do not repeat the objects in your notes or in the report. From each take `spec.targetRef`, `spec.updatePolicy.updateMode` (missing means `Auto`), per entry of `spec.resourcePolicy.containerPolicies` the `containerName` (`*` is every container), `mode` (`Off` takes that container out of the VPA), `controlledResources` (missing means CPU and memory), `controlledValues`, `minAllowed` and `maxAllowed`, and from `status.recommendation.containerRecommendations` the `target` and `uncappedTarget`. Report the count by mode. If a `continue` value is left after 4 calls, say that more VPAs exist that you did not read (with the number if the response gives it), that one of them may control a workload, and that "no VPA" in the CPU table and in the HPA candidates is unconfirmed.
 - For each VPA that targets a CPU candidate from step 3: is the CPU request held up by `minAllowed.cpu` or by the recommender's minimum? Report the floor, the usage, how many pods it applies to, and the floor the data supports (the step 5 value).
 - Memory floors are reported as they are and never recommended down.
 
@@ -25,7 +25,7 @@ Requests and limits, one call joined as in step 1, in Mi, restricted to the work
 req_min = min by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory",namespace=~"ns1|ns2",container=~"c1|c2"}) / 1048576
 req_max = max by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory",namespace=~"ns1|ns2",container=~"c1|c2"}) / 1048576
 lim_max = max by (namespace, container) (kube_pod_container_resource_limits{cluster_id="CLUSTER",resource="memory",namespace=~"ns1|ns2",container=~"c1|c2"}) / 1048576
-pods    = count by (namespace, container) (kube_pod_container_info{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"})
+pods    = count by (namespace, container) (kube_pod_container_info{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))
 limits_series = count(kube_pod_container_resource_limits{cluster_id="CLUSTER",resource="memory"})
 ```
 
@@ -39,7 +39,7 @@ rss     = max(max_over_time(container_memory_rss{cluster_id="CLUSTER",namespace=
 req_min = min(kube_pod_container_resource_requests{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*",resource="memory"}) / 1048576
 req_max = max(kube_pod_container_resource_requests{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*",resource="memory"}) / 1048576
 lim_max = max(kube_pod_container_resource_limits{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*",resource="memory"}) / 1048576
-pods    = count(kube_pod_container_info{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*"})
+pods    = count(kube_pod_container_info{cluster_id="CLUSTER",namespace="NS",container="NAME",pod=~"OWNER-.*"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))
 ```
 
 The pod name pattern assumes pods are named after their workload. If one owner's name followed by a dash is the start of another workload's name in that namespace (`app` and `app-worker`), the figures mix: propose nothing for that container name and say so. If an owner has no `peak` or no `req_min` row, propose nothing for it. Otherwise treat each owner as its own row from here on; an owner whose peak is not above its `req_min` leaves the above-request list, and say that the list entry came from a shared container name. The OOM list has no owner: if the container name is on it, every owner counts as OOM-killed.
@@ -95,7 +95,7 @@ A name without a row counts as 0, except `capacity`: without a `capacity` row th
 
 - For every NodePool: `consolidationPolicy`, `consolidateAfter`, the disruption budget, and the smallest instance size the requirements allow (`karpenter.k8s.aws/instance-cpu`).
 - Say when the smallest allowed size is larger than the cluster's total load needs; this is an observation, not a recommendation to use smaller nodes.
-- State whether under-used nodes can be removed at all, and give `workers_below_30_cpu`, the worker nodes below 30% requested CPU. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
+- State whether the NodePool settings let Karpenter remove under-used nodes at all, and give as a figure `workers_below_30_cpu`, the worker nodes below 30% requested CPU. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
 - Report the spot share of worker nodes from `capacity`. Control-plane nodes stay on-demand and are not counted.
 - For on-demand worker nodes, say whether the NodePool allows spot. If it does, you cannot tell from metrics why Karpenter chose on-demand; say so.
 - Before more spot or more consolidation, a workload needs 2 or more replicas and a PodDisruptionBudget. Give `pdbs` and list the Deployments with 1 replica outside `kube-system` from `single_replica`, "15 of N" when `single_replica_count` is higher.
