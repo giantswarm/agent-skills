@@ -61,22 +61,10 @@ A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `rep
 
 ## 6. What it is worth
 
-Add up the freed CPU. A node goes only when both CPU and memory let it go, so check both with the worker-node figures of step 1. Do this after step 7, which gives the memory figures:
-- CPU: `free_cpu_sum` plus the CPU your changes free, in cores (m divided by 1000), is at least `alloc_cpu_min`, the smallest worker node. The freed CPU includes pods on control-plane nodes, so a pass on this side proves little.
-- Memory: `free_sum` minus the memory to hold back is at least `alloc_min`. The memory to hold back is, for every container on the OOM list or the above-request list (counted once), the largest of `req_max`, its proposed request if it has one and its working-set peak, minus `req_min`, times its `pods`; never below 0. It counts the working set even where step 7 proposes no raise, because memory in use above a request is not free, whatever it is.
+Do this after step 7, which gives the memory raises. State figures only, with no amount of money and no number of nodes that could go:
+- The freed CPU, in cores (m divided by 1000).
+- The memory the raises of step 7 add, in Mi (its total of increases times `pods`).
+- The room on the worker nodes after both: `free_cpu_sum` plus the freed CPU, and `free_sum` minus the added memory. Say that both are counted from requests, so memory in use without a request or above one is not in them, and that the freed CPU includes pods on control-plane nodes.
+- What holds the node count, from step 1: the NodePool settings, the nodes above 90% requested memory, and whether nodes are being added or replaced. If the NodePools could not be read, say that and put it in section 8.
 
-Both are necessary, not sufficient: pools can differ in size, and free room is spread over nodes.
-
-Then state the first case that applies:
-1. Step 1 found that nodes are being added or replaced, or returned no `free_sum`, `alloc_min`, `free_cpu_sum` or `alloc_cpu_min` row: claim no saving and say why.
-2. Karpenter may not consolidate under-used nodes, or you cannot tell (no NodePool found, the NodePools not read, or pools that differ): the saving from these changes is zero today. Name what holds the node count (from step 1) and what would have to change. Do not recommend that change yourself: it packs pods more densely and belongs to the cluster's owner, after "Fix first".
-3. The memory picture is incomplete: the saving is zero today. Say which of these is the reason, and name no resource that holds the nodes:
-   - The OOM call or the second call of step 2 failed, or the second call ran only with `[14d:1h]`.
-   - A container on the OOM list or the above-request list has no figures of its own from step 7 to compute the hold-back with: it was left out by the cap of 20 or `above_request_count` is above 20, a call of step 7 failed or `limits_series` had no row, it shares its name with other workloads and was not split, or it has no pod now. A container that step 7 measured but gave no value (owner kind, static control-plane pod) still counts with its peak.
-   - `no_memory_request_count` is above 0 (no row counts as 0 when the call succeeded): memory used without a request is not in `free_sum`. Give the count and the names as in "Fix first".
-
-   Where system pods run without a memory request this case always applies. That is intended: a saving is only claimed when the memory picture is complete.
-4. One check fails: the saving is zero today. Name the resource that holds the nodes (on a cluster full on memory and empty on CPU, freed CPU removes no node).
-5. Both checks hold, and the NodePools that hold the worker nodes may consolidate: give the monthly saving for one node, and say that it is an upper bound, because pods must also be allowed to move (PodDisruptionBudgets, taints, pods that cannot be evicted), and that it only comes after "Fix first". This states what the changes are worth; it is not a recommendation to remove a node.
-
-Price assumption until a real price source is wired in: 0.20 USD per hour per `xlarge` node, about 146 USD per month. Always label a saving as based on this assumption.
+Never say that these changes save an amount, or that a node can be removed. Whether a node goes depends on memory in use, on where the free room is, and on whether pods may move (PodDisruptionBudgets, taints, pods that cannot be evicted), and an amount needs a price source that this skill does not have. Say once that the report gives no saving in money for that reason. Do not recommend a change to the NodePool settings yourself: it packs pods more densely and belongs to the cluster's owner, after "Fix first".
