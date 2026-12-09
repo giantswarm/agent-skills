@@ -1,0 +1,54 @@
+# CPU: steps 3 to 6
+
+Part of the `giantswarm-rightsizing` skill; `W`, the tool rules and the rule above all others are in its `SKILL.md`. Replace `CLUSTER` with the cluster in scope.
+
+## 3. CPU candidates
+
+A workload is `namespace` + `container`. Use the busiest pod, never the sum over pods: a sum hides one hot replica.
+
+```text
+req  = max by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu"})
+pods = count by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu"} * on(namespace,pod) group_left() (kube_pod_status_phase{cluster_id="CLUSTER",phase="Running"}==1))
+p95  = max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m])[14d:15m]))
+peak = max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m])[14d:15m]))
+```
+
+These queries are for ranking only; a wider step is fine there. For the workloads you evaluate, measure the peak again at 5-minute resolution, restricted to them, and use that peak in step 5:
+
+```text
+max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[5m])[14d:5m]))
+```
+
+If that query fails, give no recommendation for the workloads it covers and say so in section 8.
+
+Rank by `(req - p95) * pods` and work down the ranking. Stop when 15 workloads have a recommendation or 20 have been evaluated, whichever comes first. A workload that a rule in step 5 skips, or that is out of scope, does not count toward the 15; it goes into "Skipped, and why". Say at which rank you stopped.
+
+## 4. Where each request comes from
+
+For every candidate, find out which of these sets the number, because that is what a person has to change:
+
+- **A fixed value in a chart.** No VPA targets the workload, or the VPA's `controlledResources` leaves CPU out.
+- **A VPA floor.** A VerticalPodAutoscaler in `Initial`, `Auto`, `Recreate` or `InPlaceOrRecreate` mode controls CPU, and the request equals `minAllowed.cpu` or the recommender's own minimum (`uncappedTarget` equal to `target` while usage is far lower). The change is then the floor, not the request.
+- **A live VPA recommendation** above the floor: leave it alone.
+
+List all VPAs once (`resourceType: "verticalpodautoscalers"`, all namespaces, all pages) and `get` only those that target a candidate. Report the chart and HelmRelease from the labels `helm.sh/chart` and `helm.toolkit.fluxcd.io/name`, and the team from `application.giantswarm.io/team` (say so when it is empty).
+
+## 5. Rules for a CPU recommendation
+
+- Reductions only. If the rules below give a value that is not lower than the current request, there is no recommendation.
+- Skip a container whose CPU request equals its CPU limit and whose memory request equals its memory limit (Guaranteed QoS, see the rule above all others). Read both from `kube_pod_container_resource_requests` and `kube_pod_container_resource_limits`. Check this per pod; skip the workload if any pod matches.
+- New CPU request = the larger of (p95 × 1.3) and (peak × 1.0), at least 10m, rounded up to the next 5m.
+- If a HorizontalPodAutoscaler scales the workload on CPU utilisation, read its target (T percent) before proposing anything, because utilisation is measured against the request and a smaller request makes it scale out sooner. The new request must then also be at least peak ÷ (T ÷ 100) × 2, so that the busiest pod's peak in `W` stays at or below half the HPA target. Name the HPA, its target and maximum, and the peak as a percentage of the new request. If you cannot read the target, skip the workload.
+- Leave CPU limits alone. Where a VPA uses `controlledValues: RequestsAndLimits`, say that the CPU limit will shrink in proportion to the request, and skip the workload if it is throttled above the threshold below.
+- Skip a workload when: it is on the OOM list; a container of it restarted in `W` (`kube_pod_container_status_restarts_total` increased; a pod being replaced by a new pod is not a restart); it is throttled in more than 10% of periods on its busiest pod (`max by (namespace, container) (sum by (namespace, pod, container) (increase(container_cpu_cfs_throttled_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])) / sum by (namespace, pod, container) (increase(container_cpu_cfs_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])))`, restricted to the candidates); the workload has less than 13 days of history in `W` (26 days when `W` is 28 days); or the total saving is below 100m.
+- History is measured per workload, across all its pods, never per pod: pods are young whenever nodes were replaced. Use `count_over_time((max by (namespace, container) (container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}))[14d:1h])`, restricted to the candidates. It returns the hours with data: fewer than 312 of 336 is less than 13 days (fewer than 624 of 672 is less than 26 days for a 28-day window). When you skip a workload for this, give the hours counted.
+- Static control-plane pods (kube-apiserver, kube-controller-manager, kube-scheduler, etcd) are out of scope.
+- Never recommend removing a workload. List apparently unused ones under "Worth asking the owner".
+
+## 6. What it is worth
+
+Add up the freed CPU. Then state which case applies:
+- Karpenter may consolidate under-used nodes and enough CPU is freed for at least one node to go: give the monthly saving.
+- Otherwise: the saving from these changes is zero today. Name what holds the node count (from step 1) and what would have to change. Do not recommend that change yourself: it packs pods more densely and belongs to the cluster's owner, after "Fix first".
+
+Price assumption until a real price source is wired in: 0.20 USD per hour per `xlarge` node, about 146 USD per month. Always label a saving as based on this assumption.

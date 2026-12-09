@@ -52,6 +52,15 @@ It follows the same standard: the tools, their arguments and modes come from clu
 `describe_tool`, the releases and clusters from its reads, and no list of tools, releases or clusters is copied
 into the skill.
 
+## Skills for the Right-sizing agent
+
+| Skill | For |
+|---|---|
+| `giantswarm-rightsizing` | A read-only right-sizing report for a workload cluster: the rule that no recommendation may cause an out-of-memory kill, the Prometheus queries, the rules for a CPU reduction and a memory raise, what VPA, HPA, Karpenter and spot settings do to the node count, and the report format |
+
+The method is in the skill; the cluster in scope and the tools' `management_cluster` values come from the agent's
+own instructions.
+
 ## Skills for coding agents
 
 | Skill | For |
