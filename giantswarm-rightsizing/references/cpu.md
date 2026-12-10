@@ -37,7 +37,7 @@ The workload of a container is the owner of its pod. This is the owner query, on
 
 ```text
 pod_owner        = max by (namespace, container, owner_kind, owner_name) (kube_pod_container_info{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"} * on(namespace, pod) group_left(owner_kind, owner_name) max by (namespace, pod, owner_kind, owner_name) (kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_is_controller!="false"}))
-replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="Deployment"} * on(namespace, replicaset) group_left() max by (namespace, replicaset) (label_replace(kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="ReplicaSet"}, "replicaset", "$1", "owner_name", "(.+)")))
+replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="Deployment"} * on(namespace, replicaset) group_left() max by (namespace, replicaset) (label_replace(kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="ReplicaSet",owner_is_controller!="false"}, "replicaset", "$1", "owner_name", "(.+)")))
 ```
 
 `replicaset_owner` covers only ReplicaSets that own a pod, so that old revisions do not fill the result. A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `replicaset_owner` row whose `replicaset` equals its `owner_name`; without such a row its owner is not a Deployment. Count the owners of a container name after this step, so that two ReplicaSets of one Deployment during a rollout are one owner. If the owner query fails, propose nothing under "Values to set", give no HPA candidates, and say so in section 8.

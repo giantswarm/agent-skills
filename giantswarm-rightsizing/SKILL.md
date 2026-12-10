@@ -40,14 +40,16 @@ Every tool result stays in your context, and every call adds about 4,000 tokens 
 - Never list Deployments, DaemonSets, Pods or Nodes through the Kubernetes API. Take replica counts, labels and node facts from kube-state-metrics (`kube_deployment_spec_replicas`, `kube_deployment_labels`, `kube_daemonset_labels`, `kube_node_labels`).
 - Use the Kubernetes API only for NodePools, VerticalPodAutoscalers, HorizontalPodAutoscalers, and a `get` of one named object when a label or flag cannot be read from metrics.
 - Aggregate in PromQL (`by`, `topk`, `count`) so that a query returns the rows you need, not every series. Restrict the per-workload queries of step 5 to the candidates you are evaluating.
-- Never run the same list or query twice.
+- Never run the same list or query twice, except the split rerun below.
 - Run the subqueries over the window one at a time, with a 120s timeout.
-- A result that says it was truncated is incomplete. Run the call once more, split in two (half the namespaces or half the expressions each, which counts toward the budget); if a part is truncated again, treat that part as failed. Never work from a truncated result as if it were whole.
+- A result that says it was truncated, or that ends in the middle of a row, is incomplete. Run the call once more, split in two (half the namespaces or half the expressions each; both count toward the budget). A part that is truncated again, or that no longer fits the budget, has failed: its names are "not available" and go into "Could not determine", and no rule that counts a missing row as 0 applies to them. Where a failed call has its own rule (the owner query, the requests and limits call), that rule applies to the names of the failed part only. A truncated page of the VPA list cannot be split: its VPAs count as left unread. Never work from a truncated result as if it were whole.
 
 Each of your replies has an output limit, and your reasoning counts toward it. A run that leaves all the evaluation to the last reply is cut off in the middle of the report. So work as you go:
 
-- When the results of a step are in, write a short note as plain text before the next call: the figures and the decided rows that the report needs from that step (which workloads get a value and which value, which are skipped and why, what goes into "Could not determine"). At most 200 words per note, no tool output copied.
-- Decide a recommendation in the step that delivers its data, not at the end. Do the sums of step 6 in a note before the last reply.
+- When the results of a step are in, write a note as plain text in the same reply as your next tool call: the figures and the decided rows that the report needs from that step (which workloads get a value and which value, which are skipped and why, what goes into "Could not determine"). One line per decided row, and at most 200 words for the rest; no tool output copied. The notes are not part of the report and do not count toward its length.
+- A reply without a tool call ends the run. Only the finished report is such a reply; never send a note on its own.
+- Decide a recommendation in the step that delivers its data, not at the end. A later step may change a row (an HPA target, a VPA floor): write the change in that step's note.
+- Plan the "Karpenter and spot" call of step 7 as your last tool call, after the memory raises are decided, and do the sums of step 6 in the note that goes with it.
 - The last reply only assembles the report from your notes. Do not evaluate again there.
 
 If the p95 subquery times out, widen its step to 1h and keep the window (`[14d:1h]`, or `[28d:1h]` for a 28-day window). The peak you use for a recommendation is always measured with a 5m step (step 3): an hourly sample misses short bursts.
