@@ -2,7 +2,7 @@
 name: giantswarm-rightsizing
 description: Use when asked for a right-sizing report on a Giant Swarm workload cluster, or to judge whether CPU or memory requests, VPA floors, HPA settings, Karpenter consolidation or the spot share fit the measured usage. The cluster needs Karpenter on AWS, kube-state-metrics and a `cluster_id` label on its metrics.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   tags: "kubernetes, optimization"
 ---
 
@@ -52,33 +52,38 @@ Work through these steps in order. `W` is the window: 14 days by default; 28 day
 ### 1. Cluster picture
 
 - Nodes by instance type and pool: `count by (label_node_kubernetes_io_instance_type, label_giantswarm_io_machine_pool) (kube_node_labels{cluster_id="CLUSTER"})`. Nodes without a pool label are control-plane nodes.
-- Allocatable, requested and used CPU and memory for the whole cluster, the request fill per node and the node churn figures, in one call: wrap each expression below as `label_replace(<expression>, "q", "<name>", "", "")` and join all eight with `or`. Requests count pods that are scheduled on a node and running or starting; a finished pod holds nothing on a node. A node without such a pod shows a fill of 0.
+- Allocatable, requested and used CPU and memory for the whole cluster, the request fill per node, the node churn figures and the free memory on the worker nodes (in Mi, used by the fit check of step 7), in one call: wrap each expression below as `label_replace(<expression>, "q", "<name>", "", "")` and join all twelve with `or`. Requests count pods that are scheduled on a node and running or starting; a finished pod holds nothing on a node. A node without such a pod shows a fill of 0.
 
   ```text
   allocatable = sum by (resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"})
   requested   = sum by (resource) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource=~"cpu|memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))
   used_cpu    = sum(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m]))
   used_memory = sum(container_memory_working_set_bytes{cluster_id="CLUSTER",container!=""})
-  fill        = (sum by (node, resource) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource=~"cpu|memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"}) * 0) / on(node, resource) sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"})
+  fill        = ((sum by (node, resource) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource=~"cpu|memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"}) * 0) / on(node, resource) sum by (node, resource) (kube_node_status_allocatable{cluster_id="CLUSTER",resource=~"cpu|memory"})) * on(node) group_left(label_giantswarm_io_machine_pool) max by (node, label_giantswarm_io_machine_pool) (kube_node_labels{cluster_id="CLUSTER"})
   nodes_now        = count(count by (node) (kube_node_info{cluster_id="CLUSTER"}))
   nodes_younger_6h = count(count by (node) ((time() - kube_node_created{cluster_id="CLUSTER"}) < 21600))
   nodes_gone_6h    = count(count by (node) (kube_node_info{cluster_id="CLUSTER"} offset 6h) unless on(node) kube_node_info{cluster_id="CLUSTER"})
+  free_min  = min((sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) - (sum by (node) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) * 0)) * on(node) group_left() max by (node) (kube_node_labels{cluster_id="CLUSTER",label_giantswarm_io_machine_pool!=""})) / 1048576
+  free_max  = max((sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) - (sum by (node) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) * 0)) * on(node) group_left() max by (node) (kube_node_labels{cluster_id="CLUSTER",label_giantswarm_io_machine_pool!=""})) / 1048576
+  free_sum  = sum((sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) - (sum by (node) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="memory",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1)) or sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) * 0)) * on(node) group_left() max by (node) (kube_node_labels{cluster_id="CLUSTER",label_giantswarm_io_machine_pool!=""})) / 1048576
+  alloc_min = min(sum by (node) (kube_node_status_allocatable{cluster_id="CLUSTER",resource="memory"}) * on(node) group_left() max by (node) (kube_node_labels{cluster_id="CLUSTER",label_giantswarm_io_machine_pool!=""})) / 1048576
   ```
-- Report the fill per node for CPU and for memory separately. A node can be empty on CPU and full on memory.
+- Read the fill per node for CPU and for memory separately: a node can be empty on CPU and full on memory. A `fill` row without a `label_giantswarm_io_machine_pool` value is a control-plane node. If the call returns no `requested` row, the requests metric or the pod phase metric is missing: the above-request list, the list of containers without a memory request and the nodes above 90% cannot be built. Make no recommendation then, and write only report sections 1, 2 (the OOM list, and which lists are missing), 7 and 8, with the reason in section 8.
 - Node churn: a `q` name that returns no row counts as 0. If `nodes_younger_6h` is at least 2 and more than a quarter of `nodes_now`, nodes are being added or replaced; with `nodes_gone_6h` above 0 it is a roll or an upgrade. Say which at the top of section 1, label node counts and per-node fill as a snapshot wherever the report uses them, and do not conclude from them that a node can go or that a pool is too large. Still list the nodes above 90% requested memory.
 - What decides the node count: read every Karpenter NodePool (`resourceType: "nodepools.karpenter.sh"`) and report `spec.disruption.consolidationPolicy` and `spec.disruption.consolidateAfter`. With `WhenEmpty`, Karpenter removes a node only when no pod is left on it. With `consolidateAfter: Never`, it never consolidates at all, whatever the policy says. In both cases smaller requests free nothing, and the saving from request changes is zero until that setting changes. Say so.
 
 ### 2. Memory safety check (always, before any recommendation)
 
-- OOM kills in `W`, in one call that holds all three expressions below, joined as in step 1:
+- OOM kills in `W`, in one call that holds all four expressions below, joined as in step 1:
 
   ```text
   oom          = sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0
   oom_existing = ((sum by (namespace, container) (max_over_time(kube_pod_container_status_last_terminated_reason{cluster_id="CLUSTER",reason="OOMKilled"}[14d])) > 0) or (sum by (namespace, container) (increase(container_oom_events_total{cluster_id="CLUSTER",container!=""}[14d])) > 0)) and on(namespace, container) kube_pod_container_info{cluster_id="CLUSTER"}
   oom_events   = sum by (namespace, container) (increase(container_oom_events_total{cluster_id="CLUSTER",container!=""}[14d])) > 0
+  oom_events_series = count(container_oom_events_total{cluster_id="CLUSTER"})
   ```
 
-  Every `oom` and every `oom_events` row is on the OOM list. `oom` reads the last termination reason, which a later termination of another kind overwrites, and `oom_events` counts kills inside a container that kept running; neither is complete, so an empty list is reported as "none recorded", never as "no OOM kill". The value of `oom_events` is extrapolated: report "at least one", not the figure. A row without an `oom_existing` row for the same namespace and container has no pod now (a job between runs, a workload scaled to zero, or a removed one): keep it, marked "no pod now, owner to confirm". If the call fails, say so in "Could not determine"; never report "none" for a list whose query failed.
+  Every `oom` and every `oom_events` row is on the OOM list. `oom_events_series` only shows that the second source exists: if it returns no row, say in "Could not determine" that kills inside a running container are not visible on this cluster. `oom` reads the last termination reason, which a later termination of another kind overwrites, and `oom_events` counts kills inside a container that kept running; neither is complete, so an empty list is reported as "none recorded", never as "no OOM kill". The value of `oom_events` is extrapolated: report "at least one", not the figure. A row without an `oom_existing` row for the same namespace and container has no pod now (a job between runs, a workload scaled to zero, or a removed one): keep it, marked "no pod now, owner to confirm". If the call fails, say so in "Could not determine"; never report "none" for a list whose query failed.
 - Memory peak in `W` above the current request, in a second call that holds all four expressions below, joined the same way. This is the above-request list. It uses the peak, not the usage at the moment of the run, and the smallest request among the existing pods with that container name, so that a pod with a smaller request than its siblings is not hidden. The peak is working set, so the cache check of step 7 decides whether a raise follows.
 
   ```text
@@ -103,15 +108,15 @@ In `references/autoscaling-and-nodes.md`.
 
 ## Report format
 
-1. **Cluster picture**: nodes, CPU and memory (allocatable, requested, used), request fill per node, and what decides the node count. If nodes are being added or replaced, say so first.
-2. **Fix first (memory safety)**: OOM kills recorded in the window, with the source (`oom`, `oom_events` or both), workloads whose memory peak in the window is above their request, containers without a memory request, nodes above 90% requested memory. Each with the number.
+1. **Cluster picture**: nodes by pool, CPU and memory (allocatable, requested, used), and what decides the node count. No table of every node: give the highest and lowest memory fill, and name only the nodes above 90% requested memory and the worker nodes below 30% requested CPU, each with its pool. If nodes are being added or replaced, say so first.
+2. **Fix first (memory safety)**: OOM kills recorded in the window, with the source (`oom`, `oom_events` or both), workloads whose memory peak in the window is above their request, containers without a memory request, nodes above 90% requested memory. Each with the number. Write the two container lists as one line each, `name (Mi)` separated by commas, not as tables.
 3. **CPU recommendations**: a table, largest saving first: workload, pods, CPU request now → proposed, p95 and peak of the busiest pod, where the request comes from, chart, team. No memory column.
 4. **What it is worth**: freed CPU, the memory the raises of step 7 add, and the saving with its assumption, or zero with the reason.
 5. **Autoscaling and nodes**: the findings from step 7 under the headings VPA, HPA, Values to set, Karpenter and Spot. "Values to set" is a table: workload, what to set (memory request and limit, or HPA candidate, no values), the evidence (request, limit, p95, peak, RSS peak, replicas), what has to be fixed first. Each finding names what has to be fixed first, if anything.
-6. **Skipped, and why**: every candidate a rule excluded.
+6. **Skipped, and why**: every candidate a rule excluded, one line per reason with the workloads behind it.
 7. **Worth asking the owner**.
 8. **Could not determine**: every gap, for example a query that failed.
 
-Keep the report short: tables over prose, no repeated explanations, about 1,700 words in total. Sections 7 and 8 are never left out; if you are running long, shorten sections 5 and 6 instead.
+Keep the report short: tables over prose, no repeated explanations, about 1,700 words in total, and never above 2,000. Sections 7 and 8 are never left out; if you are running long, shorten sections 5 and 6 instead.
 
 Every number comes from a query you ran in this conversation. Never estimate a usage figure. When a query fails, say so in section 8 and go on.
