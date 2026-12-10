@@ -6,22 +6,26 @@ Part of the `giantswarm-rightsizing` skill; `W`, the tool rules and the rule abo
 
 A workload is `namespace` + `container`. Use the busiest pod, never the sum over pods: a sum hides one hot replica.
 
-```text
-req  = max by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu"})
-pods = count by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))
-p95  = max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m])[14d:15m]))
-peak = max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m])[14d:15m]))
-```
-
-These queries are for ranking only; a wider step is fine there. For the workloads you evaluate, measure the peak again at 5-minute resolution, restricted to them, and use that peak in step 5:
+The ranking is one query, so that its result stays small on any cluster. It returns the 30 workloads with the largest `(req - p95) * pods`, in cores, and only those whose request is above their p95:
 
 ```text
-max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[5m])[14d:5m]))
+topk(30, ((max by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",node!=""}) - on(namespace, container) max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",container!=""}[5m])[14d:15m]))) * on(namespace, container) count by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",node!=""} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))) > 0)
 ```
 
-If that query fails, give no recommendation for the workloads it covers and say so in section 8.
+If it fails or its result is cut, run it once more as `topk(20, ...)` with `[14d:1h]` in place of `[14d:15m]` and say in section 8 that the ranking used hourly samples. If that fails too, make no CPU recommendation and say so.
 
-Rank by `(req - p95) * pods` and work down the ranking. Stop when 15 workloads have a recommendation or 20 have been evaluated, whichever comes first. A workload that a rule in step 5 skips, or that is out of scope, does not count toward the 15; it goes into "Skipped, and why". Say at which rank you stopped.
+Sort the rows by value, largest first: that is the ranking. Then read the figures for ranks 1 to 20, restricted to their namespaces and container names, and use only the rows of those pairs. `req` and `pods` in one call joined as in step 1, `p95` and `peak` as one call each. `pods` counts the running and starting pods that are on a node; `peak` is measured at 5-minute resolution and is the peak that step 5 uses:
+
+```text
+req  = max by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",node!="",namespace=~"ns1|ns2",container=~"c1|c2"})
+pods = count by (namespace, container) (kube_pod_container_resource_requests{cluster_id="CLUSTER",resource="cpu",node!="",namespace=~"ns1|ns2",container=~"c1|c2"} * on(namespace,pod) group_left() max by (namespace,pod) (kube_pod_status_phase{cluster_id="CLUSTER",phase=~"Running|Pending"}==1))
+p95  = max by (namespace, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[5m])[14d:15m]))
+peak = max by (namespace, container) (max_over_time(rate(container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[5m])[14d:5m]))
+```
+
+If one of these fails, give no recommendation for the workloads it covers and say so in section 8; the `p95` call has the one rerun named in the main file.
+
+Work down the ranking. Stop when 15 workloads have a recommendation or 20 have been evaluated, whichever comes first. A workload that a rule in step 5 skips, or that is out of scope, does not count toward the 15; it goes into "Skipped, and why". Say at which rank you stopped.
 
 ## 4. Where each request comes from
 
@@ -37,10 +41,10 @@ The workload of a container is the owner of its pod. This is the owner query, on
 
 ```text
 pod_owner        = max by (namespace, container, owner_kind, owner_name) (kube_pod_container_info{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"} * on(namespace, pod) group_left(owner_kind, owner_name) max by (namespace, pod, owner_kind, owner_name) (kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_is_controller!="false"}))
-replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="Deployment"} * on(namespace, replicaset) group_left() max by (namespace, replicaset) (label_replace(kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="ReplicaSet",owner_is_controller!="false"}, "replicaset", "$1", "owner_name", "(.+)")))
+replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="Deployment"} * on(namespace, replicaset) group_left() max by (namespace, replicaset) (label_replace(kube_pod_owner{cluster_id="CLUSTER",namespace=~"ns1|ns2",owner_kind="ReplicaSet",owner_is_controller!="false"} and on(namespace, pod) kube_pod_container_info{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}, "replicaset", "$1", "owner_name", "(.+)")))
 ```
 
-`replicaset_owner` covers only ReplicaSets that own a pod, so that old revisions do not fill the result. A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `replicaset_owner` row whose `replicaset` equals its `owner_name`; without such a row its owner is not a Deployment. Count the owners of a container name after this step, so that two ReplicaSets of one Deployment during a rollout are one owner. If the owner query fails, propose nothing under "Values to set", give no HPA candidates, and say so in section 8.
+`replicaset_owner` covers only ReplicaSets that own a pod with one of the named containers, so that old revisions and other workloads do not fill the result. A `pod_owner` row of kind ReplicaSet belongs to the Deployment named in the `replicaset_owner` row whose `replicaset` equals its `owner_name`; without such a row its owner is not a Deployment. Count the owners of a container name after this step, so that two ReplicaSets of one Deployment during a rollout are one owner. If the owner query fails, propose nothing under "Values to set", give no HPA candidates, and say so in section 8.
 
 ## 5. Rules for a CPU recommendation
 
@@ -54,7 +58,7 @@ replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_o
 - New CPU request = the larger of (p95 × 1.3) and (peak × 1.0), at least 10m, rounded up to the next 5m.
 - If a HorizontalPodAutoscaler scales the workload on CPU utilisation, read its target (T percent) before proposing anything, because utilisation is measured against the request and a smaller request makes it scale out sooner. The new request must then also be at least peak ÷ (T ÷ 100) × 2, so that the busiest pod's peak in `W` stays at or below half the HPA target. Name the HPA, its target and maximum, and the peak as a percentage of the new request. If you cannot read the target, skip the workload.
 - Leave CPU limits alone. Where a VPA uses `controlledValues: RequestsAndLimits`, say that the CPU limit will shrink in proportion to the request, and skip the workload if it is throttled above the threshold below.
-- Skip a workload when: it is on the OOM list; a container of it restarted in `W` (`kube_pod_container_status_restarts_total` increased; a pod being replaced by a new pod is not a restart); it is throttled in more than 10% of periods on its busiest pod (`max by (namespace, container) (sum by (namespace, pod, container) (increase(container_cpu_cfs_throttled_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])) / sum by (namespace, pod, container) (increase(container_cpu_cfs_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])))`, restricted to the candidates); the workload has less than 13 days of history in `W` (26 days when `W` is 28 days); or the freed CPU of the workload (request now minus proposed, times `pods`) is below 100m.
+- Skip a workload when: it is on the OOM list (if the OOM call failed or was cut, that is every workload); a container of it restarted in `W` (`kube_pod_container_status_restarts_total` increased; a pod being replaced by a new pod is not a restart); it is throttled in more than 10% of periods on its busiest pod (`max by (namespace, container) (sum by (namespace, pod, container) (increase(container_cpu_cfs_throttled_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])) / sum by (namespace, pod, container) (increase(container_cpu_cfs_periods_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}[14d])))`, restricted to the candidates); the workload has less than 13 days of history in `W` (26 days when `W` is 28 days); or the freed CPU of the workload (request now minus proposed, times `pods`) is below 100m.
 - History is measured per workload, across all its pods, never per pod: pods are young whenever nodes were replaced. Use `count_over_time((max by (namespace, container) (container_cpu_usage_seconds_total{cluster_id="CLUSTER",namespace=~"ns1|ns2",container=~"c1|c2"}))[14d:1h])`, restricted to the candidates. It returns the hours with data: fewer than 312 of 336 is less than 13 days (fewer than 624 of 672 is less than 26 days for a 28-day window). When you skip a workload for this, give the hours counted.
 - Static control-plane pods (kube-apiserver, kube-controller-manager, kube-scheduler, etcd) are out of scope.
 - Never recommend removing a workload. List apparently unused ones under "Worth asking the owner".

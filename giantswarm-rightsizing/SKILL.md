@@ -2,7 +2,7 @@
 name: giantswarm-rightsizing
 description: Use when asked for a right-sizing report on a Giant Swarm workload cluster, or to judge whether CPU or memory requests, VPA floors, HPA settings, Karpenter consolidation or the spot share fit the measured usage. The cluster needs Karpenter on AWS, kube-state-metrics and a `cluster_id` label on its metrics.
 metadata:
-  version: "1.4.0"
+  version: "1.5.0"
   tags: "kubernetes, optimization"
 ---
 
@@ -40,19 +40,20 @@ Every tool result stays in your context, and every call adds about 4,000 tokens 
 - Never list Deployments, DaemonSets, Pods or Nodes through the Kubernetes API. Take replica counts, labels and node facts from kube-state-metrics (`kube_deployment_spec_replicas`, `kube_deployment_labels`, `kube_daemonset_labels`, `kube_node_labels`).
 - Use the Kubernetes API only for NodePools, VerticalPodAutoscalers, HorizontalPodAutoscalers, and a `get` of one named object when a label or flag cannot be read from metrics.
 - Aggregate in PromQL (`by`, `topk`, `count`) so that a query returns the rows you need, not every series. Restrict the per-workload queries of step 5 to the candidates you are evaluating.
-- Never run the same list or query twice.
+- Never run the same list or query twice. The reruns this skill names (a wider step, a smaller `topk`, a smaller page) are different calls.
 - Run the subqueries over the window one at a time, with a 120s timeout.
 - A result that says it was truncated, or that ends in the middle of a row, is a failed call. Nothing that depends on it gets a value: no CPU recommendation, no memory request or limit, no HPA candidate, no fit check. Where the call has a rule of its own for a failure, that rule applies as well. Say in "Could not determine" that the result was too large.
-- From a cut result you may only name what rows you saw whole show (an OOM kill, a peak above a request), as an incomplete list and never as "none". The row the cut ends in is unread. Use no figure from a cut result, and read nothing from a row that is missing in it: not 0, not "no limit", "no request", "no pod" or "no HPA", not a missing metric, and no default for a missing VPA field. A truncated page of the VPA list means its VPAs and all later ones were left unread.
+- A cut result can put a container on a list, never clear one. A row you saw whole in a cut OOM or above-request result keeps its container on that list: name it, show the row's own value as "at least", and let step 7 raise its memory if its own step 7 calls are whole. Give no count, total or "of N" from a cut result, and never "none". The row the cut ends in is unread. Read nothing from a row that is missing in a cut result: not 0, not "no limit", "no request", "no pod" or "no HPA", not a missing metric, and no default for a missing VPA field.
+- Three cases are settled here. A cut step 1 call costs the figures of section 1, the fit check and the room figures of step 6: say that they, the nodes above 90% requested memory and the node churn could not be read, and mark every raise "fit not checked"; the CPU recommendations and the memory raises do not depend on it and stay. An OOM call that failed or was cut means no CPU recommendation at all, because the skip rule for OOM-killed workloads cannot be checked; every container is then case 1 of the cache check in step 7, and of none is it said that it is not on the OOM list. A cut RSS result is case 1 of the cache check (the peak is the working-set peak), which only makes a raise larger.
 
 Each of your replies has an output limit, and your reasoning counts toward it. A run that leaves all the evaluation to the last reply is cut off in the middle of the report. So work as you go:
 
-- When the results of a step are in, write a note as plain text in the same reply as your next tool call: the figures and the decided rows that the report needs from that step (which workloads get a value and which value, which are skipped and why, what goes into "Could not determine"). One line per decided row, and at most 200 words for the rest; no tool output copied. The notes are not part of the report and do not count toward its length.
+- When the results of a step are in, write a note as plain text in the same reply as your next tool call: the figures and the decided rows that the report needs from that step (which workloads get a value and which value, which are skipped and why, what goes into "Could not determine"). One line per decided row and per list of step 2, and at most 300 words for the rest; no tool output copied. The notes are not part of the report and do not count toward its length.
 - A reply without a tool call ends the run. Only the finished report is such a reply; never send a note on its own.
 - Decide a recommendation in the step that delivers its data, not at the end. If a later result changes a row, write the whole row again in the note of the step whose result changed it; the latest version of a row counts, and a row that the last result changes is changed in the report.
 - The last reply writes the report from your notes and from the result of your last tool call. The totals of steps 6 and 7 are done there, from the rows in your notes; apart from them and that last result, do not evaluate again.
 
-If the p95 subquery times out, widen its step to 1h and keep the window (`[14d:1h]`, or `[28d:1h]` for a 28-day window). The peak you use for a recommendation is always measured with a 5m step (step 3): an hourly sample misses short bursts.
+If the `p95` call of step 3 times out, run it once with a 1h step and the same window (`[14d:1h]`, or `[28d:1h]` for a 28-day window) and say so in section 8. The peak you use for a recommendation is always measured with a 5m step (step 3): an hourly sample misses short bursts.
 
 ## Method
 
