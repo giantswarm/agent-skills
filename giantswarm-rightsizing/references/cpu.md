@@ -63,6 +63,8 @@ replicaset_owner = max by (namespace, replicaset, owner_name) (kube_replicaset_o
 - Static control-plane pods (kube-apiserver, kube-controller-manager, kube-scheduler, etcd) are out of scope.
 - Never recommend removing a workload. List apparently unused ones under "Worth asking the owner".
 
+Section 3 is now decided: write it as part 2 in the reply that makes the first call of step 7.
+
 ## 6. What it is worth
 
 Do this after step 7, which gives the memory raises. State figures only, with no amount of money and no number of nodes that could go:

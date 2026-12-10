@@ -2,7 +2,7 @@
 name: giantswarm-rightsizing
 description: Use when asked for a right-sizing report on a Giant Swarm workload cluster, or to judge whether CPU or memory requests, VPA floors, HPA settings, Karpenter consolidation or the spot share fit the measured usage. The cluster needs Karpenter on AWS, kube-state-metrics and a `cluster_id` label on its metrics.
 metadata:
-  version: "1.5.0"
+  version: "1.6.0"
   tags: "kubernetes, optimization"
 ---
 
@@ -46,12 +46,19 @@ Every tool result stays in your context, and every call adds about 4,000 tokens 
 - A cut result can put a container on a list, never clear one. A row you saw whole in a cut OOM or above-request result keeps its container on that list: name it, show the row's own value as "at least", and let step 7 raise its memory if its own step 7 calls are whole. Give no count, total or "of N" from a cut result, and never "none". The row the cut ends in is unread. Read nothing from a row that is missing in a cut result: not 0, not "no limit", "no request", "no pod" or "no HPA", not a missing metric, and no default for a missing VPA field.
 - Three cases are settled here. A cut step 1 call costs the figures of section 1, the fit check and the room figures of step 6: say that they, the nodes above 90% requested memory and the node churn could not be read, and mark every raise "fit not checked"; the CPU recommendations and the memory raises do not depend on it and stay. An OOM call that failed or was cut means no CPU recommendation at all, because the skip rule for OOM-killed workloads cannot be checked; every container is then case 1 of the cache check in step 7, and of none is it said that it is not on the OOM list. A cut RSS result is case 1 of the cache check (the peak is the working-set peak), which only makes a raise larger.
 
-Each of your replies has an output limit, and your reasoning counts toward it. A run that leaves all the evaluation to the last reply is cut off in the middle of the report. So work as you go:
+Each of your replies has an output limit, and your reasoning counts toward it. A run that writes the whole report in its last reply is cut off in the middle. So the report is written in four parts. Parts 1 to 3 are plain text in a reply that also makes a tool call; part 4 is the last reply:
 
-- When the results of a step are in, write a note as plain text in the same reply as your next tool call: the figures and the decided rows that the report needs from that step (which workloads get a value and which value, which are skipped and why, what goes into "Could not determine"). One line per decided row and per list of step 2, and at most 300 words for the rest; no tool output copied. The notes are not part of the report and do not count toward its length.
-- A reply without a tool call ends the run. Only the finished report is such a reply; never send a note on its own.
-- Decide a recommendation in the step that delivers its data, not at the end. If a later result changes a row, write the whole row again in the note of the step whose result changed it; the latest version of a row counts, and a row that the last result changes is changed in the report.
-- The last reply writes the report from your notes and from the result of your last tool call. The totals of steps 6 and 7 are done there, from the rows in your notes; apart from them and that last result, do not evaluate again.
+- Part 1, sections 1 and 2: in the reply that makes the first call of step 3.
+- Part 2, section 3: in the reply that makes the first call of step 7.
+- Part 3, section 5 under the headings VPA, HPA and "Values to set" with the memory values: in the reply that makes the HPA candidate scan of step 7. Run that scan and the Karpenter call after the memory values.
+- Part 4: the rest of section 5 (the HPA candidates as a second table under "Values to set", then Karpenter and spot), then sections 4, 6, 7 and 8.
+
+Rules for the parts:
+
+- A part is finished report text with its section headings, not a note. The reader gets the parts in the order you wrote them, so write no section twice and repeat nothing of parts 1 to 3 in the last reply. Before writing a part, decide only what that part needs.
+- End each of parts 1 to 3 with a line "Skipped:" and a line "Could not determine:" for what its steps produced, if there is anything. Sections 6 and 8 copy those lines and add what part 4 found.
+- If a later result changes a row or a sentence of a part already written, do not write the part again: start part 4 with "Correction to section N:" and the whole changed row or sentence. The totals of steps 6 and 7 use the corrected rows.
+- A reply without a tool call ends the run, so only part 4 is such a reply. If a rule ends the work early and the call a part waits for is never made, that part goes into the last reply.
 
 If the `p95` call of step 3 times out, run it once with a 1h step and the same window (`[14d:1h]`, or `[28d:1h]` for a 28-day window) and say so in section 8. The peak you use for a recommendation is always measured with a 5m step (step 3): an hourly sample misses short bursts.
 
@@ -111,7 +118,7 @@ Work through these steps in order, except that step 6 comes after step 7. `W` is
   `above_request` is the overage in Mi; report it as "20 of N" when the count is higher, and a count without a row is 0. `no_memory_request` lists containers of existing pods that set no memory request, with their usage now in Mi: they cannot appear on the list above, so name them in "Fix first" as running without a memory request, "10 of N" when there are more. `near_limit` lists containers whose working-set peak in `W` is between 90% and 110% of their memory limit, as a share of the limit (1 is the limit), "10 of N" when there are more. It compares the highest peak of any pod, replaced pods included, with the smallest limit among the existing pods, so that no existing pod is hidden; where pods of one container name run with different limits it can show a container that is fine, so say that the owner has to check it per workload. A share above 1.1 cannot come from one pod under one limit: `near_limit_mixed` names those container names, which pods with different limits share or whose limit was lowered; list them in "Fix first" as "not judged, owner to check per workload", without the share; only when `near_limit_mixed_count` is above 5, write "the 5 largest of N". Working set includes file cache, which fills any limit, so this is a list for the owner to check, not a list of raises: only step 7 proposes a value, and only for a container that is also on the OOM list or the above-request list. These lists cover existing pods only: a container with no pod object at the time of the run (a job whose pods are deleted after each run, a workload scaled to zero) is on none of them. Always say so in "Could not determine". If the call fails, run it once more without the four `near_limit` expressions and say in "Could not determine" that this list is missing; if it fails again, run that reduced call with `[14d:1h]` in place of `[14d]` and say that short peaks may be missing; if that fails too, say so in "Could not determine", never "none".
 - Nodes above 90% requested memory.
 
-These lists go into the report's "Fix first" section. A workload on the OOM list gets no CPU recommendation, only the memory raise of step 7.
+These lists go into the report's "Fix first" section. A workload on the OOM list gets no CPU recommendation, only the memory raise of step 7. Sections 1 and 2 are now decided: write them as part 1 in the reply that makes the first call of step 3.
 
 ### 3 to 6. CPU
 
@@ -127,11 +134,11 @@ In `references/autoscaling-and-nodes.md`.
 2. **Fix first (memory safety)**: OOM kills recorded in the window, with the source (`oom`, `oom_events` or both), workloads whose memory peak in the window is above their request, containers without a memory request, containers between 90% and 110% of their memory limit and those not judged, nodes above 90% requested memory. Each with the number. Write the container lists as one line each (the near-limit list with the share of the limit in place of Mi, the names not judged as a line of their own), `name (Mi)` separated by commas, not as tables.
 3. **CPU recommendations**: a table in the order of the step 3 ranking: workload, pods, CPU request now → proposed, p95 and peak of the busiest pod, where the request comes from, chart, team. No memory column.
 4. **What it is worth**: freed CPU, the memory the raises of step 7 add, the room on the worker nodes after both, the number of raises marked "needs room first" (0 if none, "not available" if the fit check was skipped or a failed call left step 7 without values), and what holds the node count. No amount of money.
-5. **Autoscaling and nodes**: the findings from step 7 under the headings VPA, HPA, Values to set, Karpenter and spot. "Values to set" is a table: workload, what to set (memory request and limit, or HPA candidate, no values), the evidence (request, limit, p95, peak, RSS peak, replicas), what has to be fixed first. Each finding names what has to be fixed first, if anything.
+5. **Autoscaling and nodes**: the findings from step 7 under the headings VPA, HPA, Values to set, Karpenter and spot. "Values to set" is a table of memory values (part 3) and a second one of HPA candidates (part 4), both with the columns: workload, what to set (memory request and limit, or HPA candidate, no values), the evidence (request, limit, p95, peak, RSS peak, replicas), what has to be fixed first. Each finding names what has to be fixed first, if anything.
 6. **Skipped, and why**: every candidate a rule excluded, one line per reason with the workloads behind it.
 7. **Worth asking the owner**.
 8. **Could not determine**: every gap, for example a query that failed.
 
-Keep the report short: tables over prose, no repeated explanations, about 1,700 words in total, and never above 2,000. Sections 7 and 8 are never left out; if you are running long, shorten sections 5 and 6 instead.
+The sections are written in the order of the four parts: 1, 2, 3, 5, 4, 6, 7, 8. Keep the report short: tables over prose, no repeated explanations, about 1,700 words over all parts together, and never above 2,000. Sections 7 and 8 are never left out; if you are running long, shorten sections 5 and 6 instead.
 
 Every number comes from a query you ran in this conversation. Never estimate a usage figure. When a query fails, say so in section 8 and go on.
