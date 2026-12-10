@@ -17,7 +17,7 @@ These are findings for the owner of the cluster; only "Values to set" proposes m
 
 **Values to set**
 
-Where the data supports it, give the memory value to set. A person applies these; you never do. Extra queries allowed here: the two memory peaks, the requests and limits call below, the owner query of `cpu.md`, and the per-owner call. The owner query of `cpu.md` already covers the names of this step if you included them there; run it again only for names it did not cover. A namespace and container name with more than one owner is split with the per-owner call below; propose nothing for an owner other than a Deployment, StatefulSet or DaemonSet, or for a name with no pod now; for those, report the OOM kill or the peak and the owner kind ("owner unknown" when there is no pod), and give no value. If no workload meets a rule, say "none"; never stretch a rule.
+Where the data supports it, give the memory value to set. A person applies these; you never do. Extra queries allowed here: the two memory peaks, the requests and limits call below, the owner query of `cpu.md`, and the per-owner call. The owner query of `cpu.md` already covers the names of this step if you included them there; run it again only for names it did not cover. A namespace and container name with more than one owner is split with the per-owner call below; propose nothing for an owner other than a Deployment, StatefulSet or DaemonSet, or for a name with no pod now (no `pods` row in the call below); for those, report the OOM kill or the peak and the owner kind ("owner unknown" when there is no pod), and give no value. If no workload meets a rule, say "none"; never stretch a rule.
 
 Requests and limits, one call joined as in step 1, in Mi, restricted to the workloads you evaluate:
 
@@ -67,7 +67,7 @@ The pod name pattern assumes pods are named after their workload. If one owner's
 
   Mark a raise that does not fit as "needs room first" in the column "what has to be fixed first": the pod stays pending until Karpenter adds a node or other pods move, and for a DaemonSet a new node does not help the node that is full. Keep the value: the raise is still right, only its order changes. A proposed request above `alloc_min` fits on no node of that size: say so, and for a DaemonSet propose nothing. Say under the table when a proposed limit is above `alloc_min`, and that the figures cover only worker nodes that carry the pool label. If step 1 returned no `free_min` row (no node carries the pool label), skip the fit check and say so in section 8. If step 1 found that nodes are being added or replaced, say that the fit figures are a snapshot.
 - Do not propose or suggest a new VPA for memory: it acts on every container of a pod and can lower the memory of one it does not name.
-- Add up the increases, each times its `pods`, and compare the total with `free_sum`. It counts pods on control-plane nodes too, while `free_sum` covers worker nodes only, so it errs towards "does not fit". Never say from it that everything fits. Give the number of raises marked "needs room first". It goes into section 4.
+- Add up the increases, each times its `pods`, and compare the total with `free_sum`; if step 1 returned no `free_sum` row, give the total without the comparison and say so in section 8. It counts pods on control-plane nodes too, while `free_sum` covers worker nodes only, so it errs towards "does not fit". Never say from it that everything fits. Give the number of raises marked "needs room first". It goes into section 4.
 
 *No new VPA for CPU.* Do not propose or suggest one: the CPU table value already covers the busiest pod's peak. A change to an existing VPA's CPU floor stays in the CPU table.
 
@@ -95,7 +95,7 @@ A name without a row counts as 0, except `capacity`: without a `capacity` row th
 
 - For every NodePool: `consolidationPolicy`, `consolidateAfter`, the disruption budget, and the smallest instance size the requirements allow (`karpenter.k8s.aws/instance-cpu`).
 - Say when the smallest allowed size is larger than the cluster's total load needs; this is an observation, not a recommendation to use smaller nodes.
-- State whether the NodePool settings let Karpenter remove under-used nodes at all, and give as a figure `workers_below_30_cpu`, the worker nodes below 30% requested CPU. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
+- State whether the NodePool settings allow consolidation of under-used nodes (a statement about the settings, not about any node), and give `workers_below_30_cpu`, the worker nodes below 30% requested CPU, as a figure. If step 1 found that nodes are being added or replaced, give the count as a snapshot and do not propose a pool change from it.
 - Report the spot share of worker nodes from `capacity`. Control-plane nodes stay on-demand and are not counted.
 - For on-demand worker nodes, say whether the NodePool allows spot. If it does, you cannot tell from metrics why Karpenter chose on-demand; say so.
 - Before more spot or more consolidation, a workload needs 2 or more replicas and a PodDisruptionBudget. Give `pdbs` and list the Deployments with 1 replica outside `kube-system` from `single_replica`, "15 of N" when `single_replica_count` is higher.
