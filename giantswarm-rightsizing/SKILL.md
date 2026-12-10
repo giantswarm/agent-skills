@@ -48,17 +48,17 @@ Every tool result stays in your context, and every call adds about 4,000 tokens 
 
 Each of your replies has an output limit, and your reasoning counts toward it. A run that writes the whole report in its last reply is cut off in the middle. So the report is written in four parts. Parts 1 to 3 are plain text in a reply that also makes a tool call; part 4 is the last reply:
 
-- Part 1, sections 1 and 2: in the reply that makes the first call of step 3.
-- Part 2, section 3: in the reply that makes the first call of step 7.
-- Part 3, section 5 under the headings VPA, HPA and "Values to set" with the memory values: in the reply that makes the HPA candidate scan of step 7. Run that scan and the Karpenter call after the memory values.
-- Part 4: the rest of section 5 (the HPA candidates as a second table under "Values to set", then Karpenter and spot), then sections 4, 6, 7 and 8.
+- Part 1, sections 1 and 2, at most 450 words: in the reply that makes the first call of step 3.
+- Part 2, section 3, at most 400 words: in the reply that makes the first call of step 7. It ends with the line "Freed CPU: X cores" (step 6).
+- Part 3, section 5 under the headings VPA, HPA and "Values to set" with the memory values, at most 600 words: in the reply that makes the HPA candidate scan of step 7, which comes after the results of all memory calls of step 7 are in. It ends with the line "Raises add Y Mi; N need room first" and the comparison with `free_sum`.
+- Part 4, at most 500 words: "Values to set (HPA candidates)" and "Karpenter and spot" as the rest of section 5, then sections 4, 6, 7 and 8. The Karpenter call comes after the scan.
 
 Rules for the parts:
 
-- A part is finished report text with its section headings, not a note. The reader gets the parts in the order you wrote them, so write no section twice and repeat nothing of parts 1 to 3 in the last reply. Before writing a part, decide only what that part needs.
-- End each of parts 1 to 3 with a line "Skipped:" and a line "Could not determine:" for what its steps produced, if there is anything. Sections 6 and 8 copy those lines and add what part 4 found.
-- If a later result changes a row or a sentence of a part already written, do not write the part again: start part 4 with "Correction to section N:" and the whole changed row or sentence. The totals of steps 6 and 7 use the corrected rows.
-- A reply without a tool call ends the run, so only part 4 is such a reply. If a rule ends the work early and the call a part waits for is never made, that part goes into the last reply.
+- A part is finished report text with its section headings and numbers, not a note. The reader gets the parts in the order you wrote them, so write no section twice and repeat nothing of parts 1 to 3 in the last reply. Write a part only when the results it needs are in, never in the same reply as the calls that fetch them, and decide for it only what that part needs.
+- End each of parts 1 to 3 with the lines "Skipped:", "Could not determine:" and "Ask the owner:" for what its steps produced, leaving out a line that has nothing. They belong to sections 6, 8 and 7: in part 4 those sections hold only what is new since part 3 and the statements this skill always asks for, with the sentence "See also the lines at the end of the parts above."
+- If a later result changes or removes a row, a count or a sentence of a part already written, do not write the part again: start part 4 with "Correction to section N:" and the whole changed row or sentence, or the row to remove with the reason. A correction never lowers a memory value. Section 4 is built from the two closing lines of parts 2 and 3 and from the corrections.
+- A reply without a tool call ends the run, so only part 4 is such a reply. If the call a part waits for is not made, write the part in the reply that makes the next tool call, and only if none follows, in the last reply.
 
 If the `p95` call of step 3 times out, run it once with a 1h step and the same window (`[14d:1h]`, or `[28d:1h]` for a 28-day window) and say so in section 8. The peak you use for a recommendation is always measured with a 5m step (step 3): an hourly sample misses short bursts.
 
@@ -139,6 +139,6 @@ In `references/autoscaling-and-nodes.md`.
 7. **Worth asking the owner**.
 8. **Could not determine**: every gap, for example a query that failed.
 
-The sections are written in the order of the four parts: 1, 2, 3, 5, 4, 6, 7, 8. Keep the report short: tables over prose, no repeated explanations, about 1,700 words over all parts together, and never above 2,000. Sections 7 and 8 are never left out; if you are running long, shorten sections 5 and 6 instead.
+The sections are written in the order of the four parts (1, 2, 3, 5, 4, 6, 7, 8) and keep the numbers and headings above. Keep the report short: tables over prose, no repeated explanations, and each part within its word limit. Sections 7 and 8 are never left out.
 
 Every number comes from a query you ran in this conversation. Never estimate a usage figure. When a query fails, say so in section 8 and go on.
