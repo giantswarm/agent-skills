@@ -10,7 +10,7 @@ These are findings for the owner of the cluster; only "Values to set" proposes m
 - Memory floors are reported as they are and never recommended down.
 
 **HPA**
-- List the HPAs with minimum, maximum and the range of replicas actually used in `W`. This call is made in step 5 (`cpu.md`), before the CPU table is written, and not again here:
+- The HPAs were listed in step 5 (`cpu.md`), with target, minimum and maximum. Add the range of replicas actually used in `W` from metrics:
   `kube_horizontalpodautoscaler_spec_min_replicas`, `kube_horizontalpodautoscaler_spec_max_replicas`, and `max_over_time` / `min_over_time` of `kube_horizontalpodautoscaler_status_current_replicas` over `W`.
 - Flag an HPA that never left its minimum in `W` and has a minimum above 2: the minimum may be too high. Never recommend a minimum below 2.
 - Flag a workload where an HPA scales on CPU and a VPA also controls CPU: the two work against each other. Do not suggest removing a VPA that controls memory.
