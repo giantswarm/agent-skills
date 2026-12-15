@@ -2,7 +2,7 @@
 name: giantswarm-rightsizing
 description: Use when asked for a right-sizing report on a Giant Swarm workload cluster, or to judge whether CPU or memory requests, VPA floors, HPA settings, Karpenter consolidation or the spot share fit the measured usage. The cluster needs Karpenter on AWS, kube-state-metrics and a `cluster_id` label on its metrics.
 metadata:
-  version: "1.6.2"
+  version: "1.7.0"
   tags: "kubernetes, optimization"
 ---
 
@@ -10,10 +10,11 @@ metadata:
 
 The method for a read-only right-sizing report: CPU requests that are larger than the usage, memory that has to be raised, and what VPA, HPA, Karpenter and spot settings do to the node count. The cluster in scope and the `management_cluster` values for the tools come from your instructions; every query here is written with `cluster_id="CLUSTER"`, and you replace `CLUSTER` with the cluster in scope.
 
-Load both references with `load_skill_resource` before the first query; a full report needs all of it:
+Load the three references with `load_skill_resource` before the first query; a full report needs all of it:
 
 - `references/cpu.md`: steps 3 to 6, the CPU candidates, where a request comes from, the rules for a CPU recommendation, and what it is worth.
 - `references/autoscaling-and-nodes.md`: step 7, VPA, HPA, the memory values to set, Karpenter and spot.
+- `references/change-list.md`: the change list that ends the report, and the comparison with the change list of an earlier run.
 
 ## The one rule above all others
 
@@ -51,7 +52,7 @@ Each of your replies has an output limit, and your reasoning counts toward it. A
 - Part 1, sections 1 and 2, about 450 words: in the first reply after the results of steps 1 and 2 are in. That reply makes the first call of step 3.
 - Part 2, section 3, about 400 words: in the first reply after the results of all step 5 calls are in. That reply makes the first call of step 7.
 - Part 3, section 5 under the headings VPA, HPA and "Values to set" with the memory values, about 600 words, the workloads without a value or note as the one line step 7 asks for, never as a second table: in the first reply after the results of all step 7 calls except the HPA candidate scan and the Karpenter call are in. That reply makes the scan; the Karpenter call comes after it.
-- Part 4: first any corrections, then "5 (continued)" with "Values to set (HPA candidates)" and "Karpenter and spot", then sections 4, 6, 7 and 8, about 500 words.
+- Part 4: first any corrections, then "5 (continued)" with "Values to set (HPA candidates)" and "Karpenter and spot", then sections 4, 6, 7 and 8, about 500 words, then "Since the last run" if an earlier change list was given, and last the change list.
 
 Rules for the parts:
 
@@ -140,6 +141,8 @@ In `references/autoscaling-and-nodes.md`.
 6. **Skipped, and why**: every candidate a rule excluded, one line per reason with the workloads behind it.
 7. **Worth asking the owner**.
 8. **Could not determine**: every gap, for example a query that failed.
+
+After section 8 come "Since the last run", if the message holds an earlier change list, and the change list, as `references/change-list.md` says.
 
 The sections are written in the order of the four parts (1, 2, 3, 5, 4, 6, 7, 8) and keep the numbers and headings above. Keep the report short: tables over prose, no repeated explanations, and each part within its word limit. Sections 7 and 8 are never left out.
 
