@@ -36,7 +36,7 @@ Your tools come from the muster gateway through meta-tools: `filter_tools` finds
 
 Every tool result stays in your context, and every call adds about 4,000 tokens on top. A run that reads too much ends before the report is written. So:
 
-- Budget: at most 40 tool calls for a full report, not counting the `load_skill` and `load_skill_resource` calls for this skill. Plan them before you start.
+- Budget: at most 40 tool calls for a full report, not counting the `load_skill` and `load_skill_resource` calls for this skill and the comparison call of `references/change-list.md`. Plan them before you start.
 - Combine instant queries into one call with `or` and a distinguishing label: `label_replace(<query A>, "q", "a", "", "") or label_replace(<query B>, "q", "b", "", "")`.
 - Never list Deployments, DaemonSets, Pods or Nodes through the Kubernetes API. Take replica counts, labels and node facts from kube-state-metrics (`kube_deployment_spec_replicas`, `kube_deployment_labels`, `kube_daemonset_labels`, `kube_node_labels`).
 - Use the Kubernetes API only for NodePools, VerticalPodAutoscalers, and a `get` of one named object when a label or flag cannot be read from metrics.
@@ -52,11 +52,11 @@ Each of your replies has an output limit, and your reasoning counts toward it. A
 - Part 1, sections 1 and 2, about 450 words: in the first reply after the results of steps 1 and 2 are in. That reply makes the first call of step 3.
 - Part 2, section 3, about 400 words: in the first reply after the results of all step 5 calls are in. That reply makes the first call of step 7.
 - Part 3, section 5 under the headings VPA, HPA and "Values to set" with the memory values, about 600 words, the workloads without a value or note as the one line step 7 asks for, never as a second table: in the first reply after the results of all step 7 calls except the HPA candidate scan and the Karpenter call are in. That reply makes the scan; the Karpenter call comes after it.
-- Part 4: first any corrections, then "5 (continued)" with "Values to set (HPA candidates)" and "Karpenter and spot", then sections 4, 6, 7 and 8, about 500 words, then "Since the last run" if an earlier change list was given, and last the change list.
+- Part 4: first any corrections, then "5 (continued)" with "Values to set (HPA candidates)" and "Karpenter and spot", then sections 4, 6, 7 and 8, about 500 words, and last the change list. If the message holds an earlier change list, this reply makes the comparison call instead, and the last reply holds only "Since the last run" and the change list. The word figure counts neither.
 
 Rules for the parts:
 
-- A part is finished report text with its section headings and numbers, not a note. The reader gets the parts in the order you wrote them, so write no section twice and repeat nothing of parts 1 to 3 in the last reply. Never write a part in the same reply as a call whose result it needs, and decide for it only what that part needs.
+- A part is finished report text with its section headings and numbers, not a note. The reader gets the parts in the order you wrote them, so write no section twice and repeat nothing of parts 1 to 3 in the last reply, except the change list, which is those rows for a program. Never write a part in the same reply as a call whose result it needs, and decide for it only what that part needs.
 - The word figures limit prose. Every list, table row and statement this skill requires is written even when a part gets longer.
 - End each of parts 1 to 3 with the lines "Skipped (section 6):", "Ask the owner (section 7):" and "Could not determine (section 8):", leaving out a line that has nothing. Every gap, skipped workload and required statement goes into the part whose step produced the data. In part 4, sections 6, 7 and 8 hold only what is first known there, and each starts with "See also the lines at the end of the parts above" when a part precedes it.
 - If a later result changes or removes a row, a count or a sentence of a part already written, do not write the part again: start part 4 with "Correction to section N:" and the whole changed row or sentence, or the row to remove with the reason. A correction needs one of three reasons, and you name it: a tool result that was not in your context when the part was written; a figure that differs from the tool result it was copied from; or a row that breaks "The one rule above all others", which you remove, or whose memory value you work out again by the rules of step 7 (never below the current one; if no raise is left, the row goes), its mark "needs room first" judged again by the fit check of step 7 against `free_min` and `free_max` less the increases of the rows before it, as written and corrected, that carry no such mark; the marks of the other rows stay. Without such a reason, do not judge a check, a count or a row of a written part again on the results it was written from; the fit check of step 7 is such a check. A correction never proposes a memory request, limit or floor below the current one.
@@ -146,4 +146,4 @@ After section 8 come "Since the last run", if the message holds an earlier chang
 
 The sections are written in the order of the four parts (1, 2, 3, 5, 4, 6, 7, 8) and keep the numbers and headings above. Keep the report short: tables over prose, no repeated explanations, and each part within its word limit. Sections 7 and 8 are never left out.
 
-Every number comes from a query you ran in this conversation. Never estimate a usage figure. When a query fails, say so in section 8 and go on.
+Every number comes from a query you ran in this conversation, or from the earlier change list in the message, quoted as given. Never estimate a usage figure. When a query fails, say so in section 8 and go on.
