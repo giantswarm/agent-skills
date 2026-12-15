@@ -142,7 +142,7 @@ In `references/autoscaling-and-nodes.md`.
 7. **Worth asking the owner**.
 8. **Could not determine**: every gap, for example a query that failed.
 
-After section 8 come "Since the last run", if the message holds an earlier change list to use, and the change list, as `references/change-list.md` says.
+After section 8 come "Since the last run", if the message holds a `rightsizing-changes` block, and the change list, as `references/change-list.md` says.
 
 The sections are written in the order of the four parts (1, 2, 3, 5, 4, 6, 7, 8) and keep the numbers and headings above. Keep the report short: tables over prose, no repeated explanations, and each part within its word limit. Sections 7 and 8 are never left out.
 
