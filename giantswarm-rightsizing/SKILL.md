@@ -2,7 +2,7 @@
 name: giantswarm-rightsizing
 description: Use when asked for a right-sizing report on a Giant Swarm workload cluster, or to judge whether CPU or memory requests, VPA floors, HPA settings, Karpenter consolidation or the spot share fit the measured usage. The cluster needs Karpenter on AWS, kube-state-metrics and a `cluster_id` label on its metrics.
 metadata:
-  version: "1.7.1"
+  version: "1.7.2"
   tags: "kubernetes, optimization"
 ---
 
