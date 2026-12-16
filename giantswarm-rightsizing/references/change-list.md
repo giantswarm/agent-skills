@@ -7,7 +7,7 @@ The report ends with the change list: every value the report proposes, one per l
 A fenced block whose info string is `rightsizing-changes`, with one JSON object per line and no other text inside. The first line is the header; every other line is one value to set:
 
 ```rightsizing-changes
-{"cluster":"my-cluster","skill":"1.7.2","window":"14d"}
+{"cluster":"my-cluster","skill":"1.7.3","window":"14d"}
 {"key":"kube-system/DaemonSet/net-exporter/net-exporter","field":"cpu.request","now":"50m","proposed":"10m","pods":11,"from":"recommender minimum","part":"b","freed_cpu_m":440,"first":"","helmrelease":"my-cluster-net-exporter","team":"my-team"}
 {"key":"kyverno/Deployment/kyverno-policy-reporter-ui/policy-reporter-ui","field":"memory.request","now":"16Mi","proposed":"40Mi","pods":1,"from":"chart","added_memory_mi":24,"first":"","with":"memory.limit","helmrelease":"my-cluster-kyverno","team":"my-team"}
 {"key":"kyverno/Deployment/kyverno-policy-reporter-ui/policy-reporter-ui","field":"memory.limit","now":"16Mi","proposed":"40Mi","pods":1,"from":"chart","first":"","with":"memory.request"}
