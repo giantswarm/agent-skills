@@ -110,13 +110,13 @@ chosen as the `agent-platform-overview` skill's Tags section says.
 model-manager manages the models an installation hosts. Find a serving backend, search the model
 catalog, download weights, and start or stop serving a model. The downloaded weights and served
 models have separate inventories. On GPU installations, use serving presets, fit checks and node
-capacity to choose placement. Wire a served model into a kagent `ModelConfig` to make it available
-to agents. Discover the tools deployed on this installation with
+capacity to choose placement. Register a served model as an Agent Platform model to make it
+available to agents. Discover the tools deployed on this installation with
 `filter_tools {"pattern": "x_model-manager_*"}`, then `describe_tool`.
 
 If discovery returns nothing, check whether model-manager is registered and whether you are signed in
 to it. The platform chart enables it by default, and serving backends are registered at runtime.
-Find the models agents can use through
+Find the Agent Platform models agents can use through
 `workflow_model-overview`, `x_agent-manager_list_model_configs`, or the `ModelConfig` resources
 (`api.kagent.dev/v1alpha3`) in the runtime's namespace via `x_kubernetes_list`. Bringing a model to an
 installation: https://docs.giantswarm.io/tutorials/agent-platform/bring-your-own-model/.
