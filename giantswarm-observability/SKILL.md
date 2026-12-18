@@ -19,7 +19,7 @@ installations also offer traces in Grafana. How to read a series or a log once y
   `filter_tools {"pattern": "x_prometheus_*"}`, then `describe_tool` before the first call. Its schema
   names the `management_cluster` values it accepts; take them from the `enum`, never guess them.
 - Series carry the workload cluster's name in the `cluster_id` label, so a query about one cluster
-  filters on it: `up{cluster_id="meadow"}`. Look the labels up (the tools' label and series reads) before
+  filters on it: `up{cluster_id="orchard"}`. Look the labels up (the tools' label and series reads) before
   you rely on any other.
 - Logs: where `filter_tools {"query": "loki logs"}` finds no tool, the agent has no log access; read
   the pod's logs through `x_kubernetes_*` for what is still running, and give the person an Explore link to
@@ -27,11 +27,15 @@ installations also offer traces in Grafana. How to read a series or a log once y
 
 ## Grafana
 
-- The address is `https://grafana.<installation>.<base domain>`: `grafana.` in front of the management
-  cluster's base domain. In the portal, the environment's page `/platform/environments/<installation>`
-  shows it as the Grafana link; point the person there when you do not know the base domain. Never
-  make a base domain up; where you need it, read it from the management cluster (the host of its
-  Grafana `Ingress` through `x_kubernetes_*`) or ask.
+- The address is `https://grafana.<installation base domain>`, where the **installation base domain**
+  is the management cluster's own domain and already begins with the installation's name: installation
+  `meadow` with installation base domain `meadow.example.io` has its Grafana at
+  `https://grafana.meadow.example.io`. Never put the installation's name in front of it a second time.
+- Read the installation base domain from the management cluster: the host of its Grafana `Ingress`
+  (through `x_kubernetes_*`) is the Grafana address itself, `grafana.` followed by the installation base
+  domain. In the portal, the environment's page `/platform/environments/<installation>` shows the same
+  address as its Grafana link; point the person there when you cannot read the `Ingress`. Never make a
+  domain up; where neither works, ask.
 - A cluster's page in the portal links to that cluster's overview dashboard and to its alerts in
   Grafana.
 - A link always carries `orgId=1`: the Grafana organization that the installation's customers and Giant
@@ -39,21 +43,30 @@ installations also offer traces in Grafana. How to read a series or a log once y
 
 ## A link that opens a query
 
-Grafana's Explore page takes the query in its URL. Build it so the person sees the same series you saw:
+Grafana's Explore page takes the query in its URL. Build it so the person sees the same series or log
+lines you saw, on the address from above:
 
 ```
-https://grafana.<installation>.<base domain>/explore?schemaVersion=1&orgId=1&panes=<panes, URL-encoded>
+https://grafana.<installation base domain>/explore?schemaVersion=1&orgId=1&panes=<panes, URL-encoded>
 ```
 
-with `panes` this JSON, `expr` the query and `uid` and `type` the data source:
+e.g. `https://grafana.meadow.example.io/explore?schemaVersion=1&orgId=1&panes=…`. The data source appears
+twice in `panes`, on the pane and on the query; both must name the same one. Take the whole template for
+the data source, never edit one into the other.
+
+Metrics (Mimir, `gs-mimir`, `expr` a PromQL query):
 
 ```json
-{"row":{"datasource":"gs-mimir","queries":[{"refId":"A","expr":"up{cluster_id=\"meadow\"}","range":true,"datasource":{"type":"prometheus","uid":"gs-mimir"},"editorMode":"code"}],"range":{"from":"now-1h","to":"now"},"compact":false}}
+{"row":{"datasource":"gs-mimir","queries":[{"refId":"A","expr":"up{cluster_id=\"orchard\"}","range":true,"datasource":{"type":"prometheus","uid":"gs-mimir"},"editorMode":"code"}],"range":{"from":"now-1h","to":"now"},"compact":false}}
 ```
 
-- Metrics: data source `gs-mimir`, type `prometheus`. Logs: data source `gs-loki`, type `loki`, `expr` a
-  LogQL query such as `{cluster_id="meadow", namespace="kube-system"}`.
-- `range` is the window you looked at: `now-1h` to `now`, or the event's window in epoch milliseconds.
+Logs (Loki, `gs-loki`, `expr` a LogQL query; Loki takes `queryType`, not Prometheus's `range: true`):
+
+```json
+{"row":{"datasource":"gs-loki","queries":[{"refId":"A","expr":"{cluster_id=\"orchard\", namespace=\"kube-system\"}","queryType":"range","datasource":{"type":"loki","uid":"gs-loki"},"editorMode":"code"}],"range":{"from":"now-1h","to":"now"},"compact":false}}
+```
+
+- The pane's `range` is the window you looked at: `now-1h` to `now`, or the event's window in epoch milliseconds.
 - Encode `panes` as a URL component, e.g. in the runtime's `bash`:
   `python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' '<panes JSON>'`.
 - Give the link as a link with a name ("the query in Grafana"), not as a raw URL. You cannot open it

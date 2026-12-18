@@ -15,17 +15,29 @@ terms (organization, installation, the four ways an app is deployed) are in `SKI
   replaces a chain of raw reads.
 - Every read is the person's: Kubernetes RBAC and the person's sign-in decide what you see. A refusal or an
   `auth_required` is reported as it stands, with the sign-in link where Muster gives one.
-- Inspection only reads. A change is cluster-manager's (`SKILL.md`), or the person's own: say whether the
-  object is managed through GitOps (a Flux Kustomization's labels on it) and, where it is not, give the
-  `kubectl` or `flux` command that makes the change.
+- Inspection only reads. A change is cluster-manager's (`SKILL.md`), or the person's own. Before you
+  suggest one, find what owns the object, from its labels and annotations:
+  - a Flux Kustomization: labels `kustomize.toolkit.fluxcd.io/name` and `…/namespace`;
+  - a Flux `HelmRelease`: labels `helm.toolkit.fluxcd.io/name` and `…/namespace`;
+  - a Helm release (an `App` installs through one as well): label `app.kubernetes.io/managed-by: Helm`
+    with the annotations `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace`;
+  - an operator: label `giantswarm.io/managed-by` (`app-operator` on what an `App` creates).
+
+  Where any of them is present, a direct `kubectl` change is reverted by the next reconcile or upgrade:
+  point to the owner instead — the file in git, the `HelmRelease` or `App` and its values, or the Helm
+  release — and give the `flux` command that reconciles it. Only an object none of them owns gets a
+  `kubectl` command.
 
 ## A cluster
 
 Read, on the management cluster, in this order, and stop when the answer is clear:
 
-1. The `Cluster` in `org-<organization>`: its phase, its conditions (ready, control plane, infrastructure),
-   its labels (the release among them) and its Kubernetes version.
-2. What `infrastructureRef` and `controlPlaneRef` point to, and their conditions; then the cluster's
+1. The `Cluster` in `org-<organization>`: its phase, its conditions (ready, control plane, infrastructure)
+   and its labels (the release among them).
+2. What `infrastructureRef` and `controlPlaneRef` point to, and their conditions. The Kubernetes version
+   is on the control plane object: `spec.version` is what is asked for, `status.version` what runs (for
+   the cluster charts' `KubeadmControlPlane`). Only a ClusterClass-based cluster carries it on the
+   `Cluster` as well, in `spec.topology.version`. Then the cluster's
    `MachineDeployment`s or `MachinePool`s and their `Machine`s for the nodes. A condition with a reason and
    a message is the finding; quote it.
 3. What renders the cluster: the `App` or `HelmRelease` of its cluster chart in the same namespace, with
