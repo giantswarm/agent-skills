@@ -46,11 +46,20 @@ and no list of installations, inputs, files or tools is copied into a skill.
 
 | Skill | For |
 |---|---|
-| `giantswarm-cluster-management` | Creating and deleting workload clusters and their GPU node pools through cluster-manager, as the person: `get_info` first, a dry run, the person's confirmation, then one call; apply or commit (a pull request in the person's name); every refusal with its way out; a removal's live step |
+| `giantswarm-cluster-management` | The platform's terms (organization and its `org-<name>` namespace, installation, Cluster API, how apps are deployed, Cilium); inspecting a cluster or an app with `x_kubernetes_*`, `x_prometheus_*` and `workflow_*` — the portal's "Inspect with AI" — in `references/inspecting.md`; creating and deleting workload clusters and their GPU node pools through cluster-manager, as the person: `get_info` first, a dry run, the person's confirmation, then one call; apply or commit (a pull request in the person's name); every refusal with its way out; a removal's live step |
 
 It follows the same standard: the tools, their arguments and modes come from cluster-manager's `get_info` and
 `describe_tool`, the releases and clusters from its reads, and no list of tools, releases or clusters is copied
 into the skill.
+
+## Skills about the Giant Swarm platform
+
+| Skill | For |
+|---|---|
+| `giantswarm-observability` | Mimir, Loki and Grafana on every management cluster: querying metrics through `x_prometheus_*`, the Grafana address and where the portal links to it, and a Grafana Explore link that opens a query (`gs-mimir`, `gs-loki`, `orgId=1`) |
+| `giantswarm-docs` | docs.giantswarm.io: its sections and URL structure, the `llms.txt` index, the source on GitHub, the Changes feed; read through the search-mcp connector's `x_docs_*` tools where Muster offers them, otherwise linked, never fetched |
+
+Both suit any agent that answers questions about a Giant Swarm installation, the portal's assistant among them.
 
 ## Skills for the Right-sizing agent
 

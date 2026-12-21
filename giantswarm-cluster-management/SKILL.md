@@ -1,11 +1,45 @@
 ---
 name: giantswarm-cluster-management
-description: Use when asked to list, create or delete a workload cluster on a Giant Swarm installation, to show which releases a new cluster can run, to add or remove a cluster's GPU node pools, or to explain why such a change was refused — cluster-manager's tools behind Muster, acting as the person, applied to the installation or as a pull request in the person's name. Carries the contract (get_info first, a dry run, the person's confirmation, then one call; apply or commit; every refusal with its way out; a removal's live step) and the fetch recipes, never the tools' schemas, releases or clusters themselves.
+description: Use when asked about a workload cluster on a Giant Swarm installation — to inspect one or an app deployed to it (the portal's "Inspect with AI" and "Troubleshoot with AI"), to list, create or delete one, to show which releases a new cluster can run, to add or remove its GPU node pools, or to explain why such a change was refused. Carries the platform's terms (organization and `org-<name>` namespace, installation, Cluster API, the ways apps are deployed), the read recipes for a cluster or an app through `x_kubernetes_*`, `x_prometheus_*` and `workflow_*`, and cluster-manager's write contract behind Muster, acting as the person (get_info first, a dry run, the person's confirmation, then one call; apply or commit; every refusal with its way out; a removal's live step) — never the tools' schemas, releases or clusters themselves.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
-# Creating and deleting workload clusters
+# Workload clusters on a Giant Swarm installation
+
+## The platform's terms
+
+- An **organization** separates tenants on a management cluster. It is the cluster-scoped `Organization`
+  resource (`organizations.security.giantswarm.io`), and each one owns a namespace on the management
+  cluster named `org-<organization>`, where its clusters and most of their apps live.
+- An **installation** is a management cluster together with every workload cluster it manages. Its name is
+  the management cluster's name; "installation" and "management cluster" name the same thing.
+- **A cluster's name is unique only within its installation.** Two installations may each have a cluster
+  `meadow`. Before you read or change a cluster, know its installation: take it from the message, the
+  portal page the question came from, or ask; where the person gives only a name, look it up on the
+  management clusters you can reach and ask when it is found on more than one.
+- Clusters are managed through **Cluster API**: the `Cluster` resource (`clusters.cluster.x-k8s.io`) in the
+  organization's namespace, whose `infrastructureRef` names the provider's cluster resource and whose
+  `controlPlaneRef` the control plane.
+- **Apps** reach a cluster in four ways: an `App` resource (`application.giantswarm.io`) or a Flux
+  `HelmRelease` on the management cluster — for a workload cluster usually in the organization's
+  namespace, for the management cluster itself in any namespace —, Helm run directly against the workload
+  cluster, or plain manifests (Deployments, StatefulSets, DaemonSets …) applied to it. When asked where an
+  app comes from, check them in that order.
+- The CNI is **Cilium**: network policies are `NetworkPolicy` and `CiliumNetworkPolicy`
+  (`CiliumClusterwideNetworkPolicy` cluster-wide), and Cilium's own pods in `kube-system` are the first
+  place to look when pods cannot reach each other.
+- Metrics, logs and Grafana are the `giantswarm-observability` skill.
+
+## Inspecting a cluster or an app
+
+Reads go through `x_kubernetes_*` (the management cluster's resources and, where the tool's schema says
+so, a workload cluster's), `x_prometheus_*` (the installation's metrics) and `x_cluster-manager_*`
+(`list_clusters`, `list_node_pools`), and a `workflow_*` first where one answers the question.
+`references/inspecting.md` is the recipe: what to read for a cluster, for an app, which policies to check,
+and how to report it — load it for any "inspect", "show me", "what is wrong with" question.
+
+## Creating and deleting workload clusters
 
 A **workload cluster** on a Giant Swarm installation is a Flux HelmRelease of the provider's **release chart**
 (`release-<provider>` at the release's version) in the organization's namespace `org-<organization>`, with its
