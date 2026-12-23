@@ -57,8 +57,9 @@ into the skill.
 | Skill | For |
 |---|---|
 | `giantswarm-rightsizing` | A read-only right-sizing report for a workload cluster: the rule that no recommendation may cause an out-of-memory kill, the Prometheus queries, the rules for a CPU reduction and a memory raise, what VPA, HPA, Karpenter and spot settings do to the node count, and the report format |
+| `giantswarm-rightsizing-apply` | Turning lines of the report's change list into draft pull requests, one request value each, in the values of a Flux HelmRelease: which lines may be applied, how the values key is found and confirmed, and `scripts/guard.py`, the check every change has to pass before it is committed: one request value, memory only up |
 
-The method is in the skill; the cluster in scope and the tools' `management_cluster` values come from the agent's
+The method is in the skills; the cluster in scope and the tools' `management_cluster` values come from the agent's
 own instructions.
 
 ## Skills for coding agents

@@ -18,3 +18,4 @@ jobs:
       - run: pip install pyyaml
       - run: python3 scripts/validate_skills.py
       - run: python3 -m unittest discover -s scripts
+      - run: python3 -m unittest discover -s giantswarm-rightsizing-apply/scripts
